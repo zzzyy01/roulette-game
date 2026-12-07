@@ -1,5 +1,6 @@
 from flask import Flask, render_template_string, jsonify, request
 import os
+import re
 import json
 import random
 import requests
@@ -220,7 +221,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     <div class="controls">
       <button id="spinBtn" onclick="spinWheel()">أدِر العجلة 🎯</button>
-      <button id="reloadBtn" class="secondary" onclick="loadWheel()">تغيير العقابات 🔄</button>
+      <button id="reloadBtn" class="secondary" onclick="loadWheel(false)">تغيير العقابات 🔄</button>
     </div>
 
     <div id="resultCard" class="result-card">
@@ -365,7 +366,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         alert("رابط الاختيار غير صالح!");
       }
     } else {
-      loadWheel();
+      loadWheel(false);
     }
 
     function startPickCountdown() {
@@ -399,7 +400,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       }, 1000);
     }
 
-    async function loadWheel() {
+    async function loadWheel(isRetry) {
       if (isSpinning) return;
       clearInterval(countdownInterval);
       document.getElementById("resultCard").style.display = "none";
@@ -408,7 +409,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       reloadBtn.disabled = true;
       reloadBtn.innerText = "جاري التوليد... ⏳";
       badge.className = "source-pill";
-      badge.innerText = "جاري جلب أفكار Reddit وتوليد عقابات جديدة... ✨";
+      badge.innerText = isRetry ? "إعادة المحاولة تلقائياً... ⏳" : "جاري جلب أفكار Reddit وتوليد عقابات جديدة... ✨";
 
       try {
         const res = await fetch("/api/wheel?t=" + Date.now(), {
@@ -418,6 +419,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
           body: JSON.stringify({ exclude: getHistory() })
         });
         const data = await res.json();
+
+        if (data.source === "fallback" && !isRetry && (data.reason || "").includes("503")) {
+          setTimeout(() => loadWheel(true), 1200);
+          return;
+        }
+
         segments = data.segments;
         saveToHistory(segments);
         drawWheel();
@@ -610,7 +617,7 @@ def fetch_reddit_ideas():
     try:
         headers = {"User-Agent": "Mozilla/5.0 (compatible; RouletteFunBot/3.0; +https://vercel.app)"}
         url = f"https://www.reddit.com/r/{chosen_sub}/{chosen_sort}.json?limit=25"
-        res = requests.get(url, headers=headers, timeout=3.5)
+        res = requests.get(url, headers=headers, timeout=2.5)
         if res.status_code == 200:
             posts = res.json().get("data", {}).get("children", [])
             titles = [
@@ -632,7 +639,7 @@ def translate_reddit_fallback(reddit_ideas):
             tr = requests.get(
                 "https://api.mymemory.translated.net/get",
                 params={"q": title, "langpair": "en|ar"},
-                timeout=2.5
+                timeout=2.0
             )
             if tr.status_code == 200:
                 ar_text = tr.json().get("responseData", {}).get("translatedText", "").strip()
@@ -683,24 +690,31 @@ def generate_ai_punishments(exclude_list, reddit_ideas):
     }
 
     last_err = "تعذر الاتصال"
-    models = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview"]
+    models = [
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemma-4-26b-a4b-it",
+        "gemma-4-31b-it",
+        "gemini-3.6-flash",
+        "gemini-3.8-flash"
+    ]
     for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         try:
-            res = requests.post(url, headers=headers, json=payload, timeout=9)
+            res = requests.post(url, headers=headers, json=payload, timeout=3.2)
             if res.status_code == 200:
                 raw_text = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-                if raw_text.startswith("```"):
-                    raw_text = raw_text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
-                items = json.loads(raw_text)
-                if isinstance(items, list) and len(items) >= 8:
-                    cleaned = [str(x).strip() for x in items if len(str(x).strip()) > 5]
-                    if len(cleaned) >= 8:
-                        return cleaned, ""
+                match = re.search(r"\[.*\]", raw_text, re.DOTALL)
+                if match:
+                    items = json.loads(match.group(0))
+                    if isinstance(items, list) and len(items) >= 8:
+                        cleaned = [str(x).strip() for x in items if len(str(x).strip()) > 5]
+                        if len(cleaned) >= 8:
+                            return cleaned, ""
             else:
                 last_err = f"رمز الخطأ {res.status_code}"
         except Exception as e:
-            last_err = str(e)[:40]
+            last_err = str(e)[:35]
     return [], last_err
 
 @app.route("/")

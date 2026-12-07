@@ -1,4 +1,5 @@
 from flask import Flask, render_template_string, jsonify, request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 import re
 import json
@@ -33,7 +34,23 @@ FALLBACK_POOL = [
     "اكتب قصة خيالية من 3 أسطر يكون بطلها أنت والطرف الآخر",
     "أرسل رسالة صوتية وأنت تحاول إقناع الطرف الآخر بشراء قلم حبر عادي",
     "كشف السجل: اذكر آخر شيء بحثت عنه في يوتيوب أو جوجل اليوم",
-    "امنح الطرف الآخر أمنية واحدة بسيطة تُنفّذ فوراً في الدردشة"
+    "امنح الطرف الآخر أمنية واحدة بسيطة تُنفّذ فوراً في الدردشة",
+    "اكتب رسالة كاملة بدون استخدام حرف الألف (ا) نهائياً",
+    "أرسل رسالة صوتية همساً كأنك تخبر سراً خطيراً للغاية",
+    "اعترف بشيء طفولي ما زلت تفعله حتى اليوم ولا يعرفه أحد",
+    "أرسل إيموجي واحد فقط يلخص علاقتك بالطرف الآخر واشرح السبب",
+    "اكتب 5 كلمات تصف بها الطرف الآخر بشرط أن تبدأ جميعها بنفس الحرف",
+    "سجّل رسالة صوتية وأنت تحاول عدم الضحك لمدة 10 ثوانٍ",
+    "ما أكثر موقف محرج تتذكره كلما حاولت النوم؟ احكِه باختصار",
+    "أرسل صورة لشاشة القفل في هاتفك الآن",
+    "اكتب اعتذاراً درامياً مبالغاً فيه لأنك تأخرت في الرد ثانية واحدة",
+    "لو كان بإمكانك حذف صفة واحدة من شخصيتك أو استبدالها، ماذا تختار؟",
+    "أرسل أغرب صورة محفوظة في مجلد التنزيلات أو المحفوظات لديك",
+    "تحدث بصيغة المتكلم الملكي (نحن ونأمر) في رسائلك الخمس القادمة",
+    "ما الشيء الذي تندم أنك لم تقله في وقته لشخص ما؟",
+    "أرسل رسالة صوتية تقلد فيها صوت شخصية كرتونية مشهورة",
+    "اختر فيلماً أو مسلسلاً يصف حياة الطرف الآخر من وجهة نظرك",
+    "اكتب وعداً صغيراً ستنفذه للطرف الآخر خلال هذا الأسبوع"
 ]
 
 CREATIVE_CATEGORIES = [
@@ -262,7 +279,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     function getHistory() {
       try {
-        return JSON.parse(localStorage.getItem("roulette_seen_v1") || "[]");
+        return JSON.parse(localStorage.getItem("roulette_seen_v2") || "[]");
       } catch (e) {
         return [];
       }
@@ -276,8 +293,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
           if (s.opt1) hist.push(s.opt1);
           if (s.opt2) hist.push(s.opt2);
         });
-        hist = Array.from(new Set(hist)).slice(-40);
-        localStorage.setItem("roulette_seen_v1", JSON.stringify(hist));
+        hist = Array.from(new Set(hist)).slice(-50);
+        localStorage.setItem("roulette_seen_v2", JSON.stringify(hist));
       } catch (e) {}
     }
 
@@ -409,7 +426,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       reloadBtn.disabled = true;
       reloadBtn.innerText = "جاري التوليد... ⏳";
       badge.className = "source-pill";
-      badge.innerText = isRetry ? "إعادة المحاولة تلقائياً... ⏳" : "جاري جلب أفكار Reddit وتوليد عقابات جديدة... ✨";
+      badge.innerText = isRetry ? "إعادة المحاولة السريعة... ⏳" : "جاري جلب أفكار Reddit وتوليد عقابات جديدة... ✨";
 
       try {
         const res = await fetch("/api/wheel?t=" + Date.now(), {
@@ -421,7 +438,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         const data = await res.json();
 
         if (data.source === "fallback" && !isRetry && (data.reason || "").includes("503")) {
-          setTimeout(() => loadWheel(true), 1200);
+          setTimeout(() => loadWheel(true), 1500);
           return;
         }
 
@@ -435,13 +452,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
         } else if (data.source === "ai") {
           badge.className = "source-pill";
           badge.innerText = "✨ عقابات جديدة مولّدة بالذكاء الاصطناعي";
+        } else if (data.source === "reddit+backup") {
+          badge.className = "source-pill warn";
+          badge.innerText = "🌐 أفكار Reddit + القائمة الموسّعة (ضغط مؤقت على AI)";
         } else {
           badge.className = "source-pill warn";
-          badge.innerText = "📦 القائمة الاحتياطية (" + (data.reason || "تحقق من المفتاح") + ")";
+          badge.innerText = "📦 القائمة الموسّعة (" + (data.reason || "ضغط مؤقت على AI") + ")";
         }
       } catch (e) {
         badge.className = "source-pill warn";
-        badge.innerText = "⚠️ تعذر الاتصال بالسيرفر";
+        badge.innerText = "⚠️ تعذر الاتصال بالسيرفر، اضغط تحديث";
       } finally {
         reloadBtn.disabled = false;
         reloadBtn.innerText = "تغيير العقابات 🔄";
@@ -610,44 +630,76 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
 def fetch_reddit_ideas():
     subreddits = ["TruthOrDare", "WouldYouRather", "AskReddit", "couplememes"]
-    sorts = ["hot", "top?t=month", "new"]
-    chosen_sub = random.choice(subreddits)
-    chosen_sort = random.choice(sorts)
+    chosen_subs = random.sample(subreddits, 2)
+    headers = {"User-Agent": "web:roulette-fun-app:v3.2 (by /u/roulette_dev)"}
 
-    try:
-        headers = {"User-Agent": "Mozilla/5.0 (compatible; RouletteFunBot/3.0; +https://vercel.app)"}
-        url = f"https://www.reddit.com/r/{chosen_sub}/{chosen_sort}.json?limit=25"
-        res = requests.get(url, headers=headers, timeout=2.5)
-        if res.status_code == 200:
-            posts = res.json().get("data", {}).get("children", [])
-            titles = [
-                p["data"]["title"].strip() for p in posts
-                if not p["data"].get("stickied")
-                and not p["data"].get("over_18")
-                and 15 < len(p["data"]["title"].strip()) < 110
-            ]
-            random.shuffle(titles)
-            return titles[:6]
-    except Exception:
-        pass
-    return []
-
-def translate_reddit_fallback(reddit_ideas):
-    translated = []
-    for title in reddit_ideas[:3]:
+    for sub in chosen_subs:
         try:
-            tr = requests.get(
-                "https://api.mymemory.translated.net/get",
-                params={"q": title, "langpair": "en|ar"},
-                timeout=2.0
-            )
-            if tr.status_code == 200:
-                ar_text = tr.json().get("responseData", {}).get("translatedText", "").strip()
-                if ar_text and "MYMEMORY" not in ar_text.upper() and len(ar_text) > 6:
-                    translated.append(ar_text)
+            url = f"https://www.reddit.com/r/{sub}/hot.json?limit=25"
+            res = requests.get(url, headers=headers, timeout=1.8)
+            if res.status_code == 200:
+                posts = res.json().get("data", {}).get("children", [])
+                titles = [
+                    p["data"]["title"].strip() for p in posts
+                    if not p["data"].get("stickied")
+                    and not p["data"].get("over_18")
+                    and 15 < len(p["data"]["title"].strip()) < 110
+                ]
+                if titles:
+                    random.shuffle(titles)
+                    return titles[:6]
         except Exception:
             pass
+    return []
+
+def translate_single_title(title):
+    try:
+        tr = requests.get(
+            "https://api.mymemory.translated.net/get",
+            params={"q": title, "langpair": "en|ar"},
+            timeout=1.8
+        )
+        if tr.status_code == 200:
+            ar_text = tr.json().get("responseData", {}).get("translatedText", "").strip()
+            if ar_text and "MYMEMORY" not in ar_text.upper() and len(ar_text) > 6:
+                return ar_text
+    except Exception:
+        pass
+    return None
+
+def translate_reddit_parallel(reddit_ideas):
+    if not reddit_ideas:
+        return []
+    translated = []
+    executor = ThreadPoolExecutor(max_workers=3)
+    futures = [executor.submit(translate_single_title, t) for t in reddit_ideas[:3]]
+    try:
+        for f in as_completed(futures, timeout=2.2):
+            res = f.result()
+            if res:
+                translated.append(res)
+    except Exception:
+        pass
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
     return translated
+
+def call_single_model(model, headers, payload):
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    try:
+        res = requests.post(url, headers=headers, json=payload, timeout=5.8)
+        if res.status_code == 200:
+            raw_text = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+            match = re.search(r"\[.*\]", raw_text, re.DOTALL)
+            if match:
+                items = json.loads(match.group(0))
+                if isinstance(items, list) and len(items) >= 8:
+                    cleaned = [str(x).strip() for x in items if len(str(x).strip()) > 5]
+                    if len(cleaned) >= 8:
+                        return cleaned, None
+        return None, f"رمز الخطأ {res.status_code}"
+    except Exception:
+        return None, "انتهت مهلة الاستجابة"
 
 def generate_ai_punishments(exclude_list, reddit_ideas):
     api_key = GEMINI_API_KEY.strip().strip('"').strip("'")
@@ -689,32 +741,31 @@ def generate_ai_punishments(exclude_list, reddit_ideas):
         "contents": [{"parts": [{"text": prompt}]}]
     }
 
-    last_err = "تعذر الاتصال"
     models = [
-        "gemini-3.1-flash-lite",
         "gemini-3.5-flash-lite",
-        "gemma-4-26b-a4b-it",
-        "gemma-4-31b-it",
-        "gemini-3.6-flash",
-        "gemini-3.8-flash"
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3.8-flash",
+        "gemma-4-26b-a4b-it"
     ]
-    for model in models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        try:
-            res = requests.post(url, headers=headers, json=payload, timeout=3.2)
-            if res.status_code == 200:
-                raw_text = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-                match = re.search(r"\[.*\]", raw_text, re.DOTALL)
-                if match:
-                    items = json.loads(match.group(0))
-                    if isinstance(items, list) and len(items) >= 8:
-                        cleaned = [str(x).strip() for x in items if len(str(x).strip()) > 5]
-                        if len(cleaned) >= 8:
-                            return cleaned, ""
-            else:
-                last_err = f"رمز الخطأ {res.status_code}"
-        except Exception as e:
-            last_err = str(e)[:35]
+
+    last_err = "ضغط مؤقت (503)"
+    executor = ThreadPoolExecutor(max_workers=len(models))
+    futures = [executor.submit(call_single_model, m, headers, payload) for m in models]
+
+    try:
+        for future in as_completed(futures, timeout=6.2):
+            items, err = future.result()
+            if items:
+                executor.shutdown(wait=False, cancel_futures=True)
+                return items, ""
+            if err:
+                last_err = err
+    except Exception:
+        pass
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
     return [], last_err
 
 @app.route("/")
@@ -732,9 +783,10 @@ def get_wheel_data():
     if len(pool) >= 10:
         source = "ai+reddit" if reddit_ideas else "ai"
     else:
-        source = "fallback"
-        if reddit_ideas:
-            pool.extend(translate_reddit_fallback(reddit_ideas))
+        translated_reddit = translate_reddit_parallel(reddit_ideas)
+        pool.extend(translated_reddit)
+        source = "reddit+backup" if translated_reddit else "fallback"
+
         unused_fallback = [x for x in FALLBACK_POOL if x not in exclude_list and x not in pool]
         if len(unused_fallback) < 10:
             unused_fallback = FALLBACK_POOL.copy()

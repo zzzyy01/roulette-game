@@ -1,4 +1,4 @@
-from flask import Flask, render_template_string, jsonify
+from flask import Flask, render_template_string, jsonify, request
 import os
 import json
 import random
@@ -7,7 +7,6 @@ import requests
 app = Flask(__name__)
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
-MODEL_NAME = "gemini-2.5-flash"
 
 FALLBACK_POOL = [
     "أرسل رسالة صوتية مدتها 10 ثوانٍ تغني فيها مقطعاً من أغنية عشوائية",
@@ -21,7 +20,30 @@ FALLBACK_POOL = [
     "اكتب اسم الطرف الآخر في حالتك (Status) مع رمز تاج 👑 لمدة ساعتين",
     "اختر أغنية تهديها للطرف الآخر الآن واشرح سبب اختيارك",
     "اكتب 3 أشياء تحبها في شخصية الطرف الآخر بسرعة خلال 20 ثانية",
-    "أرسل ملصقاً (Sticker) يعبّر عن حالتك النفسية الآن بدون شرح"
+    "أرسل ملصقاً (Sticker) يعبّر عن حالتك النفسية الآن بدون شرح",
+    "سجّل رسالة صوتية تقلّد فيها مذيع أخبار يعلن خبراً عاجلاً عن الطرف الآخر",
+    "أرسل لقطة شاشة (Screenshot) لأكثر 3 تطبيقات استخدمتها اليوم",
+    "اكتب رسالة اعتذار رسمية وكأنك في محكمة عن شيء بسيط فعلته مؤخراً",
+    "أرسل صورة لأقرب شيء بجانبك الآن واشرح قصته في سطر واحد",
+    "تحدث بلهجة مختلفة تماماً في 3 رسائل صوتية متتالية",
+    "اختر لقباً جديداً لنفسك يختاره الطرف الآخر والتزم به طوال اليوم",
+    "أجب بـ (نعم) أو (لا) فقط على 3 أسئلة سريعة يطرحها الطرف الآخر",
+    "أرسل أول كلمة تخطر ببالك عند سماع اسم الطرف الآخر بدون تفكير",
+    "اكتب قصة خيالية من 3 أسطر يكون بطلها أنت والطرف الآخر",
+    "أرسل رسالة صوتية وأنت تحاول إقناع الطرف الآخر بشراء قلم حبر عادي",
+    "كشف السجل: اذكر آخر شيء بحثت عنه في يوتيوب أو جوجل اليوم",
+    "امنح الطرف الآخر أمنية واحدة بسيطة تُنفّذ فوراً في الدردشة"
+]
+
+CREATIVE_CATEGORIES = [
+    "تحديات رسائل صوتية وتمثيل وتقليد أصوات أو لهجات",
+    "أسئلة صراحة نفسية عميقة وغير متوقعة تكشف جانب خفي من الشخصية",
+    "مقالب دردشة خفيفة وتغيير حالة الحساب أو الصورة الشخصية مؤقتاً",
+    "تحديات سرعة وارتجال خلال 15 ثانية فقط",
+    "كشف أسرار الهاتف البسيطة مثل آخر صورة أو آخر بحث أو أكثر تطبيق استخداماً",
+    "تحديات كتابة إبداعية طريفة أو مدح مبالغ فيه أو تأليف قصة قصيرة",
+    "قيود تواصل مؤقتة مثل الكتابة بالإيموجي فقط أو بدون حرف معين",
+    "تنازلات ودلال وطلبات طريفة يختارها الطرف الآخر"
 ]
 
 HTML_PAGE = r"""<!DOCTYPE html>
@@ -44,14 +66,29 @@ HTML_PAGE = r"""<!DOCTYPE html>
       min-height: 100vh;
     }
     h1 { color: #38bdf8; margin: 0 0 6px; font-size: 25px; }
-    p.sub { color: #94a3b8; margin: 0 0 18px; font-size: 14px; }
+    p.sub { color: #94a3b8; margin: 0 0 8px; font-size: 14px; }
+    .source-pill {
+      display: inline-block;
+      font-size: 12px;
+      padding: 4px 12px;
+      border-radius: 14px;
+      margin-bottom: 14px;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: #7dd3fc;
+    }
+    .source-pill.warn {
+      background: rgba(245, 158, 11, 0.12);
+      border-color: rgba(245, 158, 11, 0.4);
+      color: #fcd34d;
+    }
     .wheel-box {
       position: relative;
       width: 85vw;
       height: 85vw;
       max-width: 330px;
       max-height: 330px;
-      margin: 8px auto 22px;
+      margin: 4px auto 22px;
     }
     .pointer {
       position: absolute;
@@ -174,6 +211,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <div id="wheelView" style="text-align:center; width:100%; max-width:420px;">
     <h1>🎡 روليت العقابات</h1>
     <p class="sub">أدِر العجلة لتحصل على عقاب عشوائي للطرف الآخر</p>
+    <div id="sourceBadge" class="source-pill">جاري تجهيز العقابات...</div>
 
     <div class="wheel-box">
       <div class="pointer"></div>
@@ -220,6 +258,27 @@ HTML_PAGE = r"""<!DOCTYPE html>
     let pickPayload = null;
     let countdownInterval = null;
     let audioCtx = null;
+
+    function getHistory() {
+      try {
+        return JSON.parse(localStorage.getItem("roulette_seen_v1") || "[]");
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function saveToHistory(newSegments) {
+      try {
+        let hist = getHistory();
+        newSegments.forEach(s => {
+          if (s.text) hist.push(s.text);
+          if (s.opt1) hist.push(s.opt1);
+          if (s.opt2) hist.push(s.opt2);
+        });
+        hist = Array.from(new Set(hist)).slice(-40);
+        localStorage.setItem("roulette_seen_v1", JSON.stringify(hist));
+      } catch (e) {}
+    }
 
     function initAudio() {
       if (!audioCtx) {
@@ -345,13 +404,34 @@ HTML_PAGE = r"""<!DOCTYPE html>
       clearInterval(countdownInterval);
       document.getElementById("resultCard").style.display = "none";
       const reloadBtn = document.getElementById("reloadBtn");
+      const badge = document.getElementById("sourceBadge");
       reloadBtn.disabled = true;
       reloadBtn.innerText = "جاري التوليد... ⏳";
+      badge.className = "source-pill";
+      badge.innerText = "جاري ابتكار عقابات جديدة... ✨";
+
       try {
-        const res = await fetch("/api/wheel");
+        const res = await fetch("/api/wheel?t=" + Date.now(), {
+          method: "POST",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ exclude: getHistory() })
+        });
         const data = await res.json();
         segments = data.segments;
+        saveToHistory(segments);
         drawWheel();
+
+        if (data.source === "ai") {
+          badge.className = "source-pill";
+          badge.innerText = "✨ عقابات جديدة مولّدة بالذكاء الاصطناعي";
+        } else {
+          badge.className = "source-pill warn";
+          badge.innerText = "📦 القائمة الاحتياطية (أعد النشر في Vercel لتفعيل AI)";
+        }
+      } catch (e) {
+        badge.className = "source-pill warn";
+        badge.innerText = "⚠️ تعذر الاتصال بالسيرفر";
       } finally {
         reloadBtn.disabled = false;
         reloadBtn.innerText = "تغيير العقابات 🔄";
@@ -518,90 +598,71 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </body>
 </html>"""
 
-def generate_ai_punishments():
-    if not GEMINI_API_KEY or GEMINI_API_KEY == "ضع_مفتاح_AQ_هنا":
+def generate_ai_punishments(exclude_list):
+    api_key = GEMINI_API_KEY.strip()
+    if not api_key:
         return []
 
+    chosen_themes = random.sample(CREATIVE_CATEGORIES, 3)
+    avoid_text = ""
+    if exclude_list:
+        recent_avoid = exclude_list[-15:]
+        avoid_text = "ممنوع منعاً باتاً تكرار أو إعادة صياغة أي من هذه التحديات السابقة:\n- " + "\n- ".join(recent_avoid)
+
     prompt = (
-        "أنت مصمم لعبة روليت تحديات وعقابات مسلية بين شخصين (أصدقاء أو أحباب) يتحدثان عبر الدردشة. "
-        "اكتب 10 تحديات أو عقابات أو أسئلة صراحة عشوائية، متنوعة، قصيرة (لا يتجاوز الواحد 15 كلمة)، "
-        "مناسبة للتنفيذ عبر الهاتف أو الدردشة (مثل إرسال صوتية، تغيير صورة، اعتراف طريف، تحدي كتابة، سؤال جريء لطيف). "
-        "تجنب التكرار والكليشيهات، واجعلها باللغة العربية السلسة. "
+        "أنت مصمم لعبة روليت تحديات وعقابات مسلية ومبتكرة بين شخصين يتحدثان عبر الدردشة. "
+        f"اكتب 10 تحديات أو عقابات جديدة ومختلفة تماماً تركز على هذه الفئات الثلاث:\n"
+        f"1) {chosen_themes[0]}\n2) {chosen_themes[1]}\n3) {chosen_themes[2]}\n"
+        "الشروط: كل تحدٍّ قصير (أقل من 15 كلمة)، قابل للتنفيذ فوراً عبر الدردشة أو الهاتف، "
+        "غير مكرر ومليء بالمفاجأة والمرح، وباللغة العربية السلسة.\n"
+        f"{avoid_text}\n"
         "أعد النتيجة بصيغة JSON Array فقط هكذا: [\"تحدي 1\", \"تحدي 2\"] بدون أي نص إضافي."
     )
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL_NAME}:generateContent"
     headers = {
         "Content-Type": "application/json",
-        "x-goog-api-key": GEMINI_API_KEY.strip()
+        "x-goog-api-key": api_key
     }
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 1.1}
+        "generationConfig": {"temperature": 1.25}
     }
 
-    try:
-        res = requests.post(url, headers=headers, json=payload, timeout=8)
-        if res.status_code == 200:
-            raw_text = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-            if raw_text.startswith("```"):
-                raw_text = raw_text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
-            items = json.loads(raw_text)
-            if isinstance(items, list) and len(items) > 0:
-                print("✅ تم توليد عقابات جديدة بالذكاء الاصطناعي بنجاح!")
-                return [str(x).strip() for x in items if len(str(x).strip()) > 5]
-    except Exception as e:
-        print("⚠️ تعذر الاتصال بالذكاء الاصطناعي:", e)
+    for model in ["gemini-2.5-flash", "gemini-2.0-flash"]:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        try:
+            res = requests.post(url, headers=headers, json=payload, timeout=9)
+            if res.status_code == 200:
+                raw_text = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+                if raw_text.startswith("```"):
+                    raw_text = raw_text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+                items = json.loads(raw_text)
+                if isinstance(items, list) and len(items) >= 8:
+                    cleaned = [str(x).strip() for x in items if len(str(x).strip()) > 5]
+                    if len(cleaned) >= 8:
+                        return cleaned
+        except Exception as e:
+            print(f"⚠️ خطأ مع نموذج {model}:", e)
     return []
-
-def fetch_reddit_punishments():
-    subreddits = ["TruthOrDare", "WouldYouRather", "AskReddit"]
-    sorts = ["hot", "top?t=month", "new"]
-    chosen_sub = random.choice(subreddits)
-    chosen_sort = random.choice(sorts)
-
-    fetched = []
-    try:
-        headers = {"User-Agent": "RouletteChallengeApp/2.0"}
-        url = f"https://www.reddit.com/r/{chosen_sub}/{chosen_sort}.json?limit=25"
-        res = requests.get(url, headers=headers, timeout=4)
-        if res.status_code == 200:
-            posts = res.json().get("data", {}).get("children", [])
-            titles = [
-                p["data"]["title"] for p in posts
-                if not p["data"].get("stickied")
-                and not p["data"].get("over_18")
-                and 15 < len(p["data"]["title"]) < 90
-            ]
-            random.shuffle(titles)
-            for title in titles[:3]:
-                tr = requests.get(
-                    "https://api.mymemory.translated.net/get",
-                    params={"q": title, "langpair": "en|ar"},
-                    timeout=3
-                )
-                if tr.status_code == 200:
-                    ar_text = tr.json().get("responseData", {}).get("translatedText", "")
-                    if ar_text and "MYMEMORY" not in ar_text.upper():
-                        fetched.append(ar_text)
-    except Exception:
-        pass
-    return fetched
 
 @app.route("/")
 def index():
     return render_template_string(HTML_PAGE)
 
-@app.route("/api/wheel")
+@app.route("/api/wheel", methods=["GET", "POST"])
 def get_wheel_data():
-    pool = []
-    pool.extend(generate_ai_punishments())
+    data = request.get_json(silent=True) or {}
+    exclude_list = data.get("exclude", [])
+
+    pool = generate_ai_punishments(exclude_list)
+    source = "ai" if len(pool) >= 10 else "fallback"
+
     if len(pool) < 10:
-        pool.extend(fetch_reddit_punishments())
-    if len(pool) < 10:
-        backup = FALLBACK_POOL.copy()
-        random.shuffle(backup)
-        pool.extend(backup)
+        unused_fallback = [x for x in FALLBACK_POOL if x not in exclude_list]
+        if len(unused_fallback) < 10:
+            unused_fallback = FALLBACK_POOL.copy()
+        random.shuffle(unused_fallback)
+        pool.extend(unused_fallback)
 
     random.shuffle(pool)
 
@@ -627,7 +688,9 @@ def get_wheel_data():
     })
 
     random.shuffle(segments)
-    return jsonify({"segments": segments})
+    response = jsonify({"segments": segments, "source": source})
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return response
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5050))

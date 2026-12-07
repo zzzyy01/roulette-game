@@ -384,7 +384,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     function getHistory() {
       try {
-        return JSON.parse(safeGet("roulette_seen_v7", "[]"));
+        return JSON.parse(safeGet("roulette_seen_v8", "[]"));
       } catch (e) {
         return [];
       }
@@ -399,20 +399,20 @@ HTML_PAGE = r"""<!DOCTYPE html>
           if (s.opt2) hist.push(s.opt2);
         });
         hist = Array.from(new Set(hist)).slice(-60);
-        safeSet("roulette_seen_v7", JSON.stringify(hist));
+        safeSet("roulette_seen_v8", JSON.stringify(hist));
       } catch (e) {}
     }
 
     function getAiBuffer() {
       try {
-        return JSON.parse(safeGet("roulette_ai_buffer_v7", "[]"));
+        return JSON.parse(safeGet("roulette_ai_buffer_v8", "[]"));
       } catch (e) {
         return [];
       }
     }
 
     function setAiBuffer(list) {
-      safeSet("roulette_ai_buffer_v7", JSON.stringify(list));
+      safeSet("roulette_ai_buffer_v8", JSON.stringify(list));
     }
 
     function buildSegmentsFromPool(pool) {
@@ -843,4 +843,515 @@ HTML_PAGE = r"""<!DOCTYPE html>
       revealCardUI(num, true);
     }
 
-    function
+    function revealCardUI(num, withSound) {
+      if (withSound) playWinSound();
+      const c1 = document.getElementById("card1");
+      const c2 = document.getElementById("card2");
+      const chosenText = num === 1 ? pickPayload.opt1 : pickPayload.opt2;
+      chosenPunishmentRaw = chosenText;
+
+      if (num === 1) {
+        c1.className = "secret-card revealed";
+        c1.innerText = chosenText;
+        c2.className = "secret-card burned";
+        c2.innerText = "احترق هذا الخيار 🔥";
+      } else {
+        c2.className = "secret-card revealed";
+        c2.innerText = chosenText;
+        c1.className = "secret-card burned";
+        c1.innerText = "احترق هذا الخيار 🔥";
+      }
+
+      document.getElementById("pickResultBox").style.display = "block";
+      document.getElementById("chosenPunishmentText").innerText = "عقابك المختار: " + chosenText;
+    }
+
+    function copyChosen() {
+      copyTextSafe(chosenPunishmentRaw, "✅ تم نسخ العقاب!", "manualCopyPick");
+    }
+  </script>
+</body>
+</html>"""
+
+# ---------- إعدادات الميزانية الزمنية ----------
+TOTAL_BUDGET = 7.5        # أقصى زمن كلي لـ get_wheel_data (ثانية)
+RESPONSE_RESERVE = 0.35   # زمن محجوز لتجميع الرد وإرساله
+HEDGE_DELAY = 2.5         # إن تأخر نموذج أكثر من هذا نطلق النموذج التالي بالتوازي
+PER_CALL_MAX = 5.5        # أقصى مهلة لطلب واحد
+
+# ---------- ذاكرة مؤقتة (تعيش طالما الـ instance دافئة على Vercel) ----------
+_LOCK = threading.Lock()
+_MODEL_COOLDOWN = {}      # model -> وقت انتهاء التهدئة (monotonic)
+_REDDIT_CACHE = {}        # sub -> (timestamp, [titles])
+_TRANSLATION_CACHE = {}   # english title -> arabic text
+_AI_CACHE = []            # آخر عقابات ناجحة من الذكاء الاصطناعي
+REDDIT_TTL = 900          # 15 دقيقة
+
+REDDIT_SUBS = ["TruthOrDare", "WouldYouRather", "AskReddit", "couplememes",
+               "NoStupidQuestions", "AskMen", "AskWomen"]
+REDDIT_HOSTS = ["www.reddit.com", "old.reddit.com"]
+REDDIT_BAD = re.compile(
+    r"(sex|nude|porn|dick|cock|pussy|fuck|rape|suicid|kill|dead|death|died|cancer|nsfw|drug|racis)",
+    re.I,
+)
+
+GEMINI_TARGETS = [
+    ("gemini-3.5-flash-lite", "MINIMAL", True),
+    ("gemini-3.1-flash-lite", "MINIMAL", True),
+    ("gemma-4-26b-a4b-it", None, False),
+    ("gemma-4-31b-it", None, False),
+    ("gemini-3.8-flash", "LOW", True),
+    ("gemini-4-hydrogen", "LOW", True),
+]
+
+
+def _left(deadline):
+    return deadline - time.monotonic()
+
+
+# ============================================================
+#  1) Reddit
+# ============================================================
+def _clean_titles(posts):
+    out = []
+    for p in posts:
+        d = p.get("data", {})
+        title = html.unescape(str(d.get("title", ""))).strip()
+        if d.get("stickied") or d.get("over_18"):
+            continue
+        if not (15 < len(title) < 110) or REDDIT_BAD.search(title):
+            continue
+        out.append(title)
+    return list(dict.fromkeys(out))
+
+
+def _fetch_one_sub(sub, host, read_timeout):
+    headers = {
+        "User-Agent": "web:roulette-fun-app:v9.0 (by /u/roulette_dev)",
+        "Accept": "application/json",
+    }
+    try:
+        res = requests.get(
+            f"https://{host}/r/{sub}/hot.json",
+            params={"limit": 30, "raw_json": 1},
+            headers=headers,
+            timeout=(1.0, read_timeout),
+        )
+        if res.status_code == 200:
+            return sub, _clean_titles(res.json().get("data", {}).get("children", []))
+    except Exception:
+        pass
+    return sub, []
+
+
+def _cached_reddit(max_age):
+    now = time.time()
+    titles = []
+    with _LOCK:
+        for ts, items in _REDDIT_CACHE.values():
+            if now - ts <= max_age:
+                titles.extend(items)
+    titles = list(dict.fromkeys(titles))
+    random.shuffle(titles)
+    return titles
+
+
+def fetch_reddit_server(deadline=None, max_wait=1.4):
+    fresh = _cached_reddit(REDDIT_TTL)
+    if len(fresh) >= 8:
+        return fresh[:6]
+
+    budget = max_wait if deadline is None else min(max_wait, _left(deadline))
+    if budget > 0.3:
+        subs = random.sample(REDDIT_SUBS, 2)
+        hosts = random.sample(REDDIT_HOSTS, 2)
+        ex = ThreadPoolExecutor(max_workers=2)
+        futures = [ex.submit(_fetch_one_sub, s, h, budget) for s, h in zip(subs, hosts)]
+        try:
+            for f in as_completed(futures, timeout=budget):
+                sub, titles = f.result()
+                if titles:
+                    with _LOCK:
+                        _REDDIT_CACHE[sub] = (time.time(), titles)
+                    random.shuffle(titles)
+                    return titles[:6]
+        except FuturesTimeout:
+            pass
+        except Exception:
+            pass
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+
+    stale = _cached_reddit(24 * 3600)
+    return stale[:6]
+
+
+# ============================================================
+#  2) الترجمة
+# ============================================================
+def _arabic_ratio(text):
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return 0.0
+    ar = sum(1 for c in letters if "\u0600" <= c <= "\u06FF")
+    return ar / len(letters)
+
+
+def _is_good_arabic(text, original):
+    text = (text or "").strip()
+    return (
+        len(text) > 6
+        and "MYMEMORY" not in text.upper()
+        and text.lower() != original.lower()
+        and _arabic_ratio(text) >= 0.6
+    )
+
+
+def _translate_google(title, timeout):
+    r = requests.get(
+        "https://translate.googleapis.com/translate_a/single",
+        params={"client": "gtx", "sl": "en", "tl": "ar", "dt": "t", "q": title},
+        timeout=timeout,
+    )
+    if r.status_code == 200:
+        data = r.json()
+        return "".join(seg[0] for seg in data[0] if seg and seg[0])
+    return ""
+
+
+def _translate_mymemory(title, timeout):
+    r = requests.get(
+        "https://api.mymemory.translated.net/get",
+        params={"q": title, "langpair": "en|ar"},
+        timeout=timeout,
+    )
+    if r.status_code == 200:
+        return r.json().get("responseData", {}).get("translatedText", "")
+    return ""
+
+
+def _frame_challenge(ar_text):
+    ar_text = html.unescape(ar_text).strip().strip('"').strip()
+    if len(ar_text) > 140:
+        ar_text = ar_text[:137].rstrip() + "..."
+    if ar_text.endswith(("؟", "?")):
+        return random.choice([
+            "أجب بصراحة تامة: {}",
+            "سؤال صراحة بلا تهرّب: {}",
+            "جاوب بدون تفكير طويل: {}",
+        ]).format(ar_text)
+    return random.choice([
+        "تحدٍّ من الطرف الآخر: {}",
+        "نفّذ هذا فوراً: {}",
+    ]).format(ar_text)
+
+
+def translate_single_title(title, timeout=1.6):
+    cached = _TRANSLATION_CACHE.get(title)
+    if cached:
+        return cached
+    for fn in (_translate_google, _translate_mymemory):
+        try:
+            ar = fn(title, timeout)
+            if _is_good_arabic(ar, title):
+                framed = _frame_challenge(ar)
+                _TRANSLATION_CACHE[title] = framed
+                return framed
+        except Exception:
+            continue
+    return None
+
+
+def translate_reddit_parallel(reddit_ideas, deadline=None, max_wait=2.2):
+    if not reddit_ideas:
+        return []
+    budget = max_wait if deadline is None else min(max_wait, _left(deadline))
+    if budget < 0.3:
+        return []
+    translated = []
+    ex = ThreadPoolExecutor(max_workers=4)
+    futures = [ex.submit(translate_single_title, t, min(1.6, budget)) for t in reddit_ideas[:4]]
+    try:
+        for f in as_completed(futures, timeout=budget):
+            res = f.result()
+            if res:
+                translated.append(res)
+    except Exception:
+        pass
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+    return translated
+
+
+# ============================================================
+#  3) Gemini / Gemma: تهدئة ذكية + سباق + حدود زمنية صارمة
+# ============================================================
+def _model_available(model):
+    with _LOCK:
+        return time.monotonic() >= _MODEL_COOLDOWN.get(model, 0)
+
+
+def _set_cooldown(model, seconds):
+    with _LOCK:
+        _MODEL_COOLDOWN[model] = time.monotonic() + seconds
+
+
+def _retry_after_seconds(res):
+    try:
+        ra = res.headers.get("Retry-After")
+        if ra:
+            return min(float(ra), 60)
+    except Exception:
+        pass
+    try:
+        for d in res.json().get("error", {}).get("details", []):
+            delay = d.get("retryDelay")
+            if delay:
+                return min(float(str(delay).rstrip("s")), 60)
+    except Exception:
+        pass
+    return 25.0
+
+
+def _parse_items(raw):
+    raw = raw.strip()
+    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw).strip()
+    data = None
+    try:
+        data = json.loads(raw)
+    except Exception:
+        m = re.search(r"\[.*\]", raw, re.DOTALL)
+        if m:
+            try:
+                data = json.loads(m.group(0))
+            except Exception:
+                data = None
+    if isinstance(data, dict):
+        data = next((v for v in data.values() if isinstance(v, list)), [])
+    if not isinstance(data, list):
+        return []
+    cleaned = [str(x).strip() for x in data if len(str(x).strip()) > 5]
+    return list(dict.fromkeys(cleaned))
+
+
+def _call_model(model, lvl, is_gemini, prompt, api_key, timeout):
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
+    gen_cfg = {"maxOutputTokens": 1800}
+    if is_gemini:
+        gen_cfg["responseMimeType"] = "application/json"
+        if lvl:
+            gen_cfg["thinkingConfig"] = {"thinkingLevel": lvl}
+    payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg}
+
+    try:
+        res = requests.post(url, headers=headers, json=payload, timeout=(1.5, timeout))
+    except requests.exceptions.Timeout:
+        _set_cooldown(model, 3)
+        return [], "تأخر الاستجابة", False
+    except Exception as e:
+        return [], type(e).__name__, False
+
+    code = res.status_code
+    if code == 200:
+        try:
+            candidates = res.json().get("candidates") or []
+            if candidates:
+                parts = candidates[0].get("content", {}).get("parts") or []
+                text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+                items = _parse_items(text)
+                if len(items) >= 10:
+                    return items, "", False
+        except Exception:
+            pass
+        return [], "رد غير مفهوم من النموذج", False
+    if code == 429:
+        _set_cooldown(model, _retry_after_seconds(res))
+        return [], "تجاوز الحد المؤقت (429)", False
+    if code in (401, 403):
+        return [], f"خطأ في المفتاح ({code})", True
+    if code == 400:
+        body = res.text.lower()
+        if "api key" in body or "api_key" in body:
+            return [], "خطأ في المفتاح (400)", True
+        _set_cooldown(model, 120)
+        return [], "طلب غير مقبول لهذا النموذج (400)", False
+    _set_cooldown(model, 6)
+    return [], f"ضغط مؤقت ({code})", False
+
+
+def _remember_ai(items):
+    global _AI_CACHE
+    with _LOCK:
+        merged = list(dict.fromkeys(_AI_CACHE + items))
+        _AI_CACHE = merged[-80:]
+
+
+def _cached_ai(exclude_set, n=20):
+    with _LOCK:
+        pool = [x for x in _AI_CACHE if x not in exclude_set]
+    random.shuffle(pool)
+    return pool[:n]
+
+
+def generate_ai_punishments(exclude_list, reddit_ideas, deadline=None):
+    api_key = GEMINI_API_KEY.strip().strip('"').strip("'")
+    if not api_key:
+        return [], "لا يوجد مفتاح GEMINI_API_KEY"
+    if deadline is None:
+        deadline = time.monotonic() + 6.5
+
+    chosen_themes = random.sample(CREATIVE_CATEGORIES, 3)
+
+    reddit_section = ""
+    if reddit_ideas:
+        n = min(6, len(reddit_ideas))
+        reddit_section = (
+            f"استلهم {n} تحديات من هذه الأفكار الحقيقية المأخوذة من Reddit عبر تعريبها بأسلوب عربي ممتع للدردشة "
+            f"(لا تترجم حرفياً بل أعد صياغتها كتحدٍّ بين شخصين)، وابتكر الباقي من إبداعك:\n- "
+            + "\n- ".join(reddit_ideas[:6])
+            + "\n\n"
+        )
+
+    avoid_text = ""
+    if exclude_list:
+        avoid_text = "ممنوع تكرار هذه التحديات السابقة:\n- " + "\n- ".join(exclude_list[-15:])
+
+    prompt = (
+        "أنت مصمم لعبة روليت تحديات وعقابات مسلية ومبتكرة بين شخصين يتحدثان عبر الدردشة. "
+        "اكتب 20 تحدياً أو عقاباً جديداً ومختلفاً تماماً تركز على:\n"
+        f"1) {chosen_themes[0]}\n2) {chosen_themes[1]}\n3) {chosen_themes[2]}\n\n"
+        f"{reddit_section}"
+        "الشروط: كل تحدٍّ قصير (أقل من 15 كلمة)، قابل للتنفيذ فوراً عبر الدردشة أو الهاتف، "
+        "غير مكرر ومليء بالمفاجأة والمرح، وباللغة العربية السلسة.\n"
+        f"{avoid_text}\n"
+        f"(رقم الجلسة للتنويع: {random.randint(1000, 9999)})\n"
+        'أعد النتيجة بصيغة JSON Array فقط بدون أي نص إضافي هكذا: ["تحدي 1", "تحدي 2"]'
+    )
+
+    targets = [t for t in GEMINI_TARGETS if _model_available(t[0])]
+    if not targets:
+        return [], "كل النماذج في تهدئة مؤقتة (429)"
+
+    ex = ThreadPoolExecutor(max_workers=len(targets))
+    pending = {}
+    idx = 0
+    last_err = "تأخر الاستجابة"
+
+    def launch():
+        nonlocal idx
+        model, lvl, is_g = targets[idx]
+        idx += 1
+        t = max(0.5, min(PER_CALL_MAX, _left(deadline)))
+        pending[ex.submit(_call_model, model, lvl, is_g, prompt, api_key, t)] = model
+
+    try:
+        while True:
+            rem = _left(deadline)
+            if rem < 0.5:
+                break
+            if not pending:
+                if idx >= len(targets):
+                    break
+                launch()
+                continue
+            wait_for = min(HEDGE_DELAY, rem) if idx < len(targets) else rem
+            done, _ = wait(list(pending), timeout=wait_for, return_when=FIRST_COMPLETED)
+            if not done:
+                if idx < len(targets) and _left(deadline) > 1.0:
+                    launch()
+                elif _left(deadline) <= 0.05:
+                    break
+                continue
+            for f in done:
+                pending.pop(f, None)
+                items, err, fatal = f.result()
+                if items:
+                    _remember_ai(items)
+                    return items, ""
+                last_err = err or last_err
+                if fatal:
+                    return [], err
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+
+    return [], last_err
+
+
+# ============================================================
+#  4) مسارات التطبيق
+# ============================================================
+@app.route("/")
+def index():
+    return render_template_string(HTML_PAGE)
+
+
+@app.route("/api/wheel", methods=["GET", "POST"])
+def get_wheel_data():
+    start = time.monotonic()
+    deadline = start + TOTAL_BUDGET
+
+    data = request.get_json(silent=True) or {}
+    exclude_list = [str(x).strip() for x in (data.get("exclude") or []) if str(x).strip()][-40:]
+    exclude_set = set(exclude_list)
+    skip_ai = bool(data.get("skip_ai", False))
+    reddit_ideas = [str(x).strip() for x in (data.get("reddit") or []) if len(str(x).strip()) > 10][:6]
+
+    if not reddit_ideas:
+        reddit_ideas = fetch_reddit_server(deadline=deadline - 4.0, max_wait=1.4)
+
+    bg = ThreadPoolExecutor(max_workers=1)
+    tr_future = None
+    if reddit_ideas:
+        tr_future = bg.submit(translate_reddit_parallel, reddit_ideas, deadline - 0.8, 2.4)
+
+    pool, reason = [], ""
+    ai_ok = False
+    try:
+        if skip_ai:
+            reason = "تهدئة 25ث"
+        else:
+            pool, reason = generate_ai_punishments(exclude_list, reddit_ideas, deadline - RESPONSE_RESERVE)
+
+        if len(pool) >= 10:
+            ai_ok = True
+            fresh = [x for x in pool if x not in exclude_set]
+            if len(fresh) >= 10:
+                pool = fresh
+        else:
+            cached = _cached_ai(exclude_set)
+            if len(cached) >= 10:
+                pool, ai_ok = cached, True
+                reason = ((reason or "تهدئة") + " | من الذاكرة المؤقتة").strip(" |")
+
+        translated = []
+        if not ai_ok:
+            if tr_future is not None:
+                try:
+                    translated = tr_future.result(timeout=max(0.05, _left(deadline) - RESPONSE_RESERVE))
+                except Exception:
+                    translated = []
+            pool = list(pool) + translated
+            source = "reddit+backup" if translated else "fallback"
+
+            unused = [x for x in FALLBACK_POOL if x not in exclude_set and x not in pool]
+            if len(unused) < 10:
+                unused = [x for x in FALLBACK_POOL if x not in pool] or FALLBACK_POOL.copy()
+            random.shuffle(unused)
+            pool.extend(unused)
+        else:
+            source = "ai+reddit" if reddit_ideas else "ai"
+    finally:
+        bg.shutdown(wait=False, cancel_futures=True)
+
+    pool = list(dict.fromkeys(pool))
+    random.shuffle(pool)
+
+    response = jsonify({"pool": pool, "source": source, "reason": reason})
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return response
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5050))
+    app.run(host="0.0.0.0", port=port, debug=False)

@@ -238,7 +238,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     <div class="controls">
       <button id="spinBtn" onclick="spinWheel()">أدِر العجلة 🎯</button>
-      <button id="reloadBtn" class="secondary" onclick="loadWheel(false)">تغيير العقابات 🔄</button>
+      <button id="reloadBtn" class="secondary" onclick="loadWheel()">تغيير العقابات 🔄</button>
     </div>
 
     <div id="resultCard" class="result-card">
@@ -279,7 +279,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     function getHistory() {
       try {
-        return JSON.parse(localStorage.getItem("roulette_seen_v2") || "[]");
+        return JSON.parse(localStorage.getItem("roulette_seen_v3") || "[]");
       } catch (e) {
         return [];
       }
@@ -294,7 +294,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           if (s.opt2) hist.push(s.opt2);
         });
         hist = Array.from(new Set(hist)).slice(-50);
-        localStorage.setItem("roulette_seen_v2", JSON.stringify(hist));
+        localStorage.setItem("roulette_seen_v3", JSON.stringify(hist));
       } catch (e) {}
     }
 
@@ -366,6 +366,30 @@ HTML_PAGE = r"""<!DOCTYPE html>
       return JSON.parse(new TextDecoder().decode(bytes));
     }
 
+    async function fetchRedditClient() {
+      const subs = ["TruthOrDare", "WouldYouRather", "AskReddit", "couplememes"];
+      const sub = subs[Math.floor(Math.random() * subs.length)];
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 1400);
+      try {
+        const res = await fetch(`https://www.reddit.com/r/${sub}/hot.json?limit=25`, { signal: ctrl.signal });
+        clearTimeout(timer);
+        if (!res.ok) return [];
+        const json = await res.json();
+        const posts = (json.data && json.data.children) || [];
+        const titles = posts
+          .map(p => (p.data && p.data.title ? p.data.title.trim() : ""))
+          .filter((t, idx) => {
+            const d = posts[idx].data;
+            return d && !d.stickied && !d.over_18 && t.length > 15 && t.length < 110;
+          });
+        return titles.sort(() => Math.random() - 0.5).slice(0, 6);
+      } catch (e) {
+        clearTimeout(timer);
+        return [];
+      }
+    }
+
     const params = new URLSearchParams(window.location.search);
     if (params.has("pick")) {
       try {
@@ -383,7 +407,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         alert("رابط الاختيار غير صالح!");
       }
     } else {
-      loadWheel(false);
+      loadWheel();
     }
 
     function startPickCountdown() {
@@ -417,7 +441,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       }, 1000);
     }
 
-    async function loadWheel(isRetry) {
+    async function loadWheel() {
       if (isSpinning) return;
       clearInterval(countdownInterval);
       document.getElementById("resultCard").style.display = "none";
@@ -426,21 +450,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
       reloadBtn.disabled = true;
       reloadBtn.innerText = "جاري التوليد... ⏳";
       badge.className = "source-pill";
-      badge.innerText = isRetry ? "إعادة المحاولة السريعة... ⏳" : "جاري جلب أفكار Reddit وتوليد عقابات جديدة... ✨";
+      badge.innerText = "جاري جلب أفكار Reddit وتوليد عقابات جديدة... ✨";
 
       try {
+        const clientReddit = await fetchRedditClient();
         const res = await fetch("/api/wheel?t=" + Date.now(), {
           method: "POST",
           cache: "no-store",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ exclude: getHistory() })
+          body: JSON.stringify({ exclude: getHistory(), reddit: clientReddit })
         });
         const data = await res.json();
-
-        if (data.source === "fallback" && !isRetry && (data.reason || "").includes("503")) {
-          setTimeout(() => loadWheel(true), 1500);
-          return;
-        }
 
         segments = data.segments;
         saveToHistory(segments);
@@ -454,10 +474,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
           badge.innerText = "✨ عقابات جديدة مولّدة بالذكاء الاصطناعي";
         } else if (data.source === "reddit+backup") {
           badge.className = "source-pill warn";
-          badge.innerText = "🌐 أفكار Reddit + القائمة الموسّعة (ضغط مؤقت على AI)";
+          badge.innerText = "🌐 أفكار Reddit + القائمة الموسّعة";
         } else {
           badge.className = "source-pill warn";
-          badge.innerText = "📦 القائمة الموسّعة (" + (data.reason || "ضغط مؤقت على AI") + ")";
+          badge.innerText = "📦 القائمة الموسّعة (" + (data.reason || "ضغط مؤقت") + ")";
         }
       } catch (e) {
         badge.className = "source-pill warn";
@@ -628,28 +648,25 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </body>
 </html>"""
 
-def fetch_reddit_ideas():
+def fetch_reddit_server():
     subreddits = ["TruthOrDare", "WouldYouRather", "AskReddit", "couplememes"]
-    chosen_subs = random.sample(subreddits, 2)
-    headers = {"User-Agent": "web:roulette-fun-app:v3.2 (by /u/roulette_dev)"}
-
-    for sub in chosen_subs:
-        try:
-            url = f"https://www.reddit.com/r/{sub}/hot.json?limit=25"
-            res = requests.get(url, headers=headers, timeout=1.8)
-            if res.status_code == 200:
-                posts = res.json().get("data", {}).get("children", [])
-                titles = [
-                    p["data"]["title"].strip() for p in posts
-                    if not p["data"].get("stickied")
-                    and not p["data"].get("over_18")
-                    and 15 < len(p["data"]["title"].strip()) < 110
-                ]
-                if titles:
-                    random.shuffle(titles)
-                    return titles[:6]
-        except Exception:
-            pass
+    sub = random.choice(subreddits)
+    headers = {"User-Agent": "web:roulette-fun-app:v4.0 (by /u/roulette_dev)"}
+    try:
+        url = f"https://www.reddit.com/r/{sub}/hot.json?limit=25"
+        res = requests.get(url, headers=headers, timeout=1.4)
+        if res.status_code == 200:
+            posts = res.json().get("data", {}).get("children", [])
+            titles = [
+                p["data"]["title"].strip() for p in posts
+                if not p["data"].get("stickied")
+                and not p["data"].get("over_18")
+                and 15 < len(p["data"]["title"].strip()) < 110
+            ]
+            random.shuffle(titles)
+            return titles[:6]
+    except Exception:
+        pass
     return []
 
 def translate_single_title(title):
@@ -657,7 +674,7 @@ def translate_single_title(title):
         tr = requests.get(
             "https://api.mymemory.translated.net/get",
             params={"q": title, "langpair": "en|ar"},
-            timeout=1.8
+            timeout=1.6
         )
         if tr.status_code == 200:
             ar_text = tr.json().get("responseData", {}).get("translatedText", "").strip()
@@ -674,7 +691,7 @@ def translate_reddit_parallel(reddit_ideas):
     executor = ThreadPoolExecutor(max_workers=3)
     futures = [executor.submit(translate_single_title, t) for t in reddit_ideas[:3]]
     try:
-        for f in as_completed(futures, timeout=2.2):
+        for f in as_completed(futures, timeout=2.0):
             res = f.result()
             if res:
                 translated.append(res)
@@ -684,10 +701,18 @@ def translate_reddit_parallel(reddit_ideas):
         executor.shutdown(wait=False, cancel_futures=True)
     return translated
 
-def call_single_model(model, headers, payload):
+def call_single_model(model, thinking_level, headers, prompt):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    gen_cfg = {"responseMimeType": "application/json"}
+    if thinking_level:
+        gen_cfg["thinkingConfig"] = {"thinkingLevel": thinking_level}
+
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": gen_cfg
+    }
     try:
-        res = requests.post(url, headers=headers, json=payload, timeout=5.8)
+        res = requests.post(url, headers=headers, json=payload, timeout=7.2)
         if res.status_code == 200:
             raw_text = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
             match = re.search(r"\[.*\]", raw_text, re.DOTALL)
@@ -697,14 +722,16 @@ def call_single_model(model, headers, payload):
                     cleaned = [str(x).strip() for x in items if len(str(x).strip()) > 5]
                     if len(cleaned) >= 8:
                         return cleaned, None
-        return None, f"رمز الخطأ {res.status_code}"
-    except Exception:
-        return None, "انتهت مهلة الاستجابة"
+        return None, f"HTTP {res.status_code}"
+    except requests.exceptions.Timeout:
+        return None, "مهلة 7ث"
+    except Exception as e:
+        return None, type(e).__name__
 
 def generate_ai_punishments(exclude_list, reddit_ideas):
     api_key = GEMINI_API_KEY.strip().strip('"').strip("'")
     if not api_key:
-        return [], "لا يوجد مفتاح GEMINI_API_KEY في Vercel"
+        return [], "لا يوجد مفتاح GEMINI_API_KEY"
 
     chosen_themes = random.sample(CREATIVE_CATEGORIES, 3)
 
@@ -720,7 +747,7 @@ def generate_ai_punishments(exclude_list, reddit_ideas):
     avoid_text = ""
     if exclude_list:
         recent_avoid = exclude_list[-15:]
-        avoid_text = "ممنوع منعاً باتاً تكرار أو إعادة صياغة أي من هذه التحديات السابقة:\n- " + "\n- ".join(recent_avoid)
+        avoid_text = "ممنوع تكرار أو إعادة صياغة هذه التحديات السابقة:\n- " + "\n- ".join(recent_avoid)
 
     prompt = (
         "أنت مصمم لعبة روليت تحديات وعقابات مسلية ومبتكرة بين شخصين يتحدثان عبر الدردشة. "
@@ -730,31 +757,27 @@ def generate_ai_punishments(exclude_list, reddit_ideas):
         "الشروط: كل تحدٍّ قصير (أقل من 15 كلمة)، قابل للتنفيذ فوراً عبر الدردشة أو الهاتف، "
         "غير مكرر ومليء بالمفاجأة والمرح، وباللغة العربية السلسة.\n"
         f"{avoid_text}\n"
-        "أعد النتيجة بصيغة JSON Array فقط هكذا: [\"تحدي 1\", \"تحدي 2\"] بدون أي نص إضافي."
+        "أعد النتيجة بصيغة JSON Array فقط هكذا: [\"تحدي 1\", \"تحدي 2\"]"
     )
 
     headers = {
         "Content-Type": "application/json",
         "x-goog-api-key": api_key
     }
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}]
-    }
 
-    models = [
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-3.8-flash",
-        "gemma-4-26b-a4b-it"
+    targets = [
+        ("gemini-3.5-flash-lite", "MINIMAL"),
+        ("gemini-3.1-flash-lite", "MINIMAL"),
+        ("gemini-3.6-flash", "MINIMAL"),
+        ("gemini-3.8-flash", "LOW")
     ]
 
-    last_err = "ضغط مؤقت (503)"
-    executor = ThreadPoolExecutor(max_workers=len(models))
-    futures = [executor.submit(call_single_model, m, headers, payload) for m in models]
+    last_err = "ضغط مؤقت"
+    executor = ThreadPoolExecutor(max_workers=len(targets))
+    futures = [executor.submit(call_single_model, m, lvl, headers, prompt) for m, lvl in targets]
 
     try:
-        for future in as_completed(futures, timeout=6.2):
+        for future in as_completed(futures, timeout=7.5):
             items, err = future.result()
             if items:
                 executor.shutdown(wait=False, cancel_futures=True)
@@ -776,8 +799,11 @@ def index():
 def get_wheel_data():
     data = request.get_json(silent=True) or {}
     exclude_list = data.get("exclude", [])
+    reddit_ideas = [str(x).strip() for x in data.get("reddit", []) if len(str(x).strip()) > 10][:6]
 
-    reddit_ideas = fetch_reddit_ideas()
+    if not reddit_ideas:
+        reddit_ideas = fetch_reddit_server()
+
     pool, reason = generate_ai_punishments(exclude_list, reddit_ideas)
 
     if len(pool) >= 10:

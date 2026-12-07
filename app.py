@@ -408,7 +408,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       reloadBtn.disabled = true;
       reloadBtn.innerText = "جاري التوليد... ⏳";
       badge.className = "source-pill";
-      badge.innerText = "جاري ابتكار عقابات جديدة... ✨";
+      badge.innerText = "جاري جلب أفكار Reddit وتوليد عقابات جديدة... ✨";
 
       try {
         const res = await fetch("/api/wheel?t=" + Date.now(), {
@@ -422,12 +422,15 @@ HTML_PAGE = r"""<!DOCTYPE html>
         saveToHistory(segments);
         drawWheel();
 
-        if (data.source === "ai") {
+        if (data.source === "ai+reddit") {
+          badge.className = "source-pill";
+          badge.innerText = "✨ عقابات جديدة: ذكاء اصطناعي + أفكار Reddit";
+        } else if (data.source === "ai") {
           badge.className = "source-pill";
           badge.innerText = "✨ عقابات جديدة مولّدة بالذكاء الاصطناعي";
         } else {
           badge.className = "source-pill warn";
-          badge.innerText = "📦 القائمة الاحتياطية (أعد النشر في Vercel لتفعيل AI)";
+          badge.innerText = "📦 القائمة الاحتياطية (" + (data.reason || "تحقق من المفتاح") + ")";
         }
       } catch (e) {
         badge.className = "source-pill warn";
@@ -598,12 +601,63 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </body>
 </html>"""
 
-def generate_ai_punishments(exclude_list):
-    api_key = GEMINI_API_KEY.strip()
+def fetch_reddit_ideas():
+    subreddits = ["TruthOrDare", "WouldYouRather", "AskReddit", "couplememes"]
+    sorts = ["hot", "top?t=month", "new"]
+    chosen_sub = random.choice(subreddits)
+    chosen_sort = random.choice(sorts)
+
+    try:
+        headers = {"User-Agent": "Mozilla/5.0 (compatible; RouletteFunBot/3.0; +https://vercel.app)"}
+        url = f"https://www.reddit.com/r/{chosen_sub}/{chosen_sort}.json?limit=25"
+        res = requests.get(url, headers=headers, timeout=3.5)
+        if res.status_code == 200:
+            posts = res.json().get("data", {}).get("children", [])
+            titles = [
+                p["data"]["title"].strip() for p in posts
+                if not p["data"].get("stickied")
+                and not p["data"].get("over_18")
+                and 15 < len(p["data"]["title"].strip()) < 110
+            ]
+            random.shuffle(titles)
+            return titles[:6]
+    except Exception:
+        pass
+    return []
+
+def translate_reddit_fallback(reddit_ideas):
+    translated = []
+    for title in reddit_ideas[:3]:
+        try:
+            tr = requests.get(
+                "https://api.mymemory.translated.net/get",
+                params={"q": title, "langpair": "en|ar"},
+                timeout=2.5
+            )
+            if tr.status_code == 200:
+                ar_text = tr.json().get("responseData", {}).get("translatedText", "").strip()
+                if ar_text and "MYMEMORY" not in ar_text.upper() and len(ar_text) > 6:
+                    translated.append(ar_text)
+        except Exception:
+            pass
+    return translated
+
+def generate_ai_punishments(exclude_list, reddit_ideas):
+    api_key = GEMINI_API_KEY.strip().strip('"').strip("'")
     if not api_key:
-        return []
+        return [], "لا يوجد مفتاح GEMINI_API_KEY في Vercel"
 
     chosen_themes = random.sample(CREATIVE_CATEGORIES, 3)
+
+    reddit_section = ""
+    if reddit_ideas:
+        reddit_section = (
+            "استلهم نصف التحديات (4 إلى 5 تحديات) من هذه الأفكار الحقيقية المأخوذة الآن من Reddit "
+            "عبر تعريبها وتكييفها بأسلوب عربي ممتع ومناسب للدردشة، وابتكر البقية من إبداعك:\n- "
+            + "\n- ".join(reddit_ideas)
+            + "\n\n"
+        )
+
     avoid_text = ""
     if exclude_list:
         recent_avoid = exclude_list[-15:]
@@ -612,7 +666,8 @@ def generate_ai_punishments(exclude_list):
     prompt = (
         "أنت مصمم لعبة روليت تحديات وعقابات مسلية ومبتكرة بين شخصين يتحدثان عبر الدردشة. "
         f"اكتب 10 تحديات أو عقابات جديدة ومختلفة تماماً تركز على هذه الفئات الثلاث:\n"
-        f"1) {chosen_themes[0]}\n2) {chosen_themes[1]}\n3) {chosen_themes[2]}\n"
+        f"1) {chosen_themes[0]}\n2) {chosen_themes[1]}\n3) {chosen_themes[2]}\n\n"
+        f"{reddit_section}"
         "الشروط: كل تحدٍّ قصير (أقل من 15 كلمة)، قابل للتنفيذ فوراً عبر الدردشة أو الهاتف، "
         "غير مكرر ومليء بالمفاجأة والمرح، وباللغة العربية السلسة.\n"
         f"{avoid_text}\n"
@@ -624,11 +679,12 @@ def generate_ai_punishments(exclude_list):
         "x-goog-api-key": api_key
     }
     payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 1.25}
+        "contents": [{"parts": [{"text": prompt}]}]
     }
 
-    for model in ["gemini-2.5-flash", "gemini-2.0-flash"]:
+    last_err = "تعذر الاتصال"
+    models = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview"]
+    for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         try:
             res = requests.post(url, headers=headers, json=payload, timeout=9)
@@ -640,10 +696,12 @@ def generate_ai_punishments(exclude_list):
                 if isinstance(items, list) and len(items) >= 8:
                     cleaned = [str(x).strip() for x in items if len(str(x).strip()) > 5]
                     if len(cleaned) >= 8:
-                        return cleaned
+                        return cleaned, ""
+            else:
+                last_err = f"رمز الخطأ {res.status_code}"
         except Exception as e:
-            print(f"⚠️ خطأ مع نموذج {model}:", e)
-    return []
+            last_err = str(e)[:40]
+    return [], last_err
 
 @app.route("/")
 def index():
@@ -654,11 +712,16 @@ def get_wheel_data():
     data = request.get_json(silent=True) or {}
     exclude_list = data.get("exclude", [])
 
-    pool = generate_ai_punishments(exclude_list)
-    source = "ai" if len(pool) >= 10 else "fallback"
+    reddit_ideas = fetch_reddit_ideas()
+    pool, reason = generate_ai_punishments(exclude_list, reddit_ideas)
 
-    if len(pool) < 10:
-        unused_fallback = [x for x in FALLBACK_POOL if x not in exclude_list]
+    if len(pool) >= 10:
+        source = "ai+reddit" if reddit_ideas else "ai"
+    else:
+        source = "fallback"
+        if reddit_ideas:
+            pool.extend(translate_reddit_fallback(reddit_ideas))
+        unused_fallback = [x for x in FALLBACK_POOL if x not in exclude_list and x not in pool]
         if len(unused_fallback) < 10:
             unused_fallback = FALLBACK_POOL.copy()
         random.shuffle(unused_fallback)
@@ -688,7 +751,7 @@ def get_wheel_data():
     })
 
     random.shuffle(segments)
-    response = jsonify({"segments": segments, "source": source})
+    response = jsonify({"segments": segments, "source": source, "reason": reason})
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return response
 

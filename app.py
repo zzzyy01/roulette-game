@@ -331,7 +331,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
       "أجب بصراحة تامة: ما أكثر تصرف يزعجك ولا تبوح به عادةً؟",
       "أرسل رسالة صوتية وأنت تضحك ضحكة شريرة لمدة 5 ثوانٍ",
       "اكتب اسم الطرف الآخر في حالتك (Status) مع رمز تاج 👑 لمدة ساعتين",
-      "اختر أغنية تهديها للطرف الآخر الآن واشرح سبب اختيارك"
+      "اختر أغنية تهديها للطرف الآخر الآن واشرح سبب اختيارك",
+      "سجّل رسالة صوتية تقلّد فيها مذيع أخبار يعلن خبراً عاجلاً عن الطرف الآخر",
+      "أرسل لقطة شاشة (Screenshot) لأكثر 3 تطبيقات استخدمتها اليوم",
+      "اكتب رسالة اعتذار رسمية وكأنك في محكمة عن شيء بسيط فعلته مؤخراً",
+      "أرسل صورة لأقرب شيء بجانبك الآن واشرح قصته في سطر واحد",
+      "تحدث بلهجة مختلفة تماماً في 3 رسائل صوتية متتالية",
+      "اختر لقباً جديداً لنفسك يختاره الطرف الآخر والتزم به طوال اليوم",
+      "أجب بـ (نعم) أو (لا) فقط على 3 أسئلة سريعة يطرحها الطرف الآخر",
+      "أرسل أول كلمة تخطر ببالك عند سماع اسم الطرف الآخر بدون تفكير",
+      "اكتب قصة خيالية من 3 أسطر يكون بطلها أنت والطرف الآخر",
+      "كشف السجل: اذكر آخر شيء بحثت عنه في يوتيوب أو جوجل اليوم"
     ];
 
     const colors = ["#e11d48", "#7c3aed", "#0284c7", "#059669", "#d97706", "#db2777", "#4f46e5", "#0d9488"];
@@ -369,7 +379,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     function getHistory() {
       try {
-        return JSON.parse(safeGet("roulette_seen_v5", "[]"));
+        return JSON.parse(safeGet("roulette_seen_v6", "[]"));
       } catch (e) {
         return [];
       }
@@ -384,20 +394,20 @@ HTML_PAGE = r"""<!DOCTYPE html>
           if (s.opt2) hist.push(s.opt2);
         });
         hist = Array.from(new Set(hist)).slice(-60);
-        safeSet("roulette_seen_v5", JSON.stringify(hist));
+        safeSet("roulette_seen_v6", JSON.stringify(hist));
       } catch (e) {}
     }
 
     function getAiBuffer() {
       try {
-        return JSON.parse(safeGet("roulette_ai_buffer_v5", "[]"));
+        return JSON.parse(safeGet("roulette_ai_buffer_v6", "[]"));
       } catch (e) {
         return [];
       }
     }
 
     function setAiBuffer(list) {
-      safeSet("roulette_ai_buffer_v5", JSON.stringify(list));
+      safeSet("roulette_ai_buffer_v6", JSON.stringify(list));
     }
 
     function buildSegmentsFromPool(pool) {
@@ -626,22 +636,29 @@ HTML_PAGE = r"""<!DOCTYPE html>
         return;
       }
 
+      const cooldownUntil = parseInt(safeGet("ai_cooldown_until", "0"), 10);
+      const now = Date.now();
+      const skipAi = now < cooldownUntil;
+
       reloadBtn.disabled = true;
       reloadBtn.innerText = "جاري التوليد... ⏳";
       badge.className = "source-pill";
-      badge.innerText = "جاري جلب أفكار Reddit وتوليد دفعة عقابات جديدة... ✨";
+      badge.innerText = skipAi
+        ? "جاري جلب أفكار جديدة من Reddit والقائمة الموسّعة... 🌐"
+        : "جاري جلب أفكار Reddit وتوليد عقابات بالذكاء الاصطناعي... ✨";
 
       try {
         const clientReddit = await fetchRedditClient();
-        const res = await fetch("/api/wheel?t=" + Date.now(), {
+        const res = await fetch("/api/wheel?t=" + now, {
           method: "POST",
           cache: "no-store",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ exclude: hist, reddit: clientReddit })
+          body: JSON.stringify({ exclude: hist, reddit: clientReddit, skip_ai: skipAi })
         });
         const data = await res.json();
 
         if (data.source === "ai+reddit" || data.source === "ai") {
+          safeSet("ai_cooldown_until", "0");
           const allAiItems = data.pool || [];
           const chosenTen = allAiItems.slice(0, 10);
           const extraItems = allAiItems.slice(10);
@@ -654,13 +671,21 @@ HTML_PAGE = r"""<!DOCTYPE html>
             ? `✨ ذكاء اصطناعي + Reddit (حُفظ ${extraItems.length} إضافية)`
             : `✨ ذكاء اصطناعي (حُفظ ${extraItems.length} إضافية)`;
         } else {
+          if ((data.reason || "").includes("429") && !skipAi) {
+            safeSet("ai_cooldown_until", String(now + 35000));
+          }
           segments = buildSegmentsFromPool(data.pool || []);
           saveToHistory(segments);
           drawWheel();
           badge.className = "source-pill warn";
-          badge.innerText = data.source === "reddit+backup"
-            ? "🌐 أفكار Reddit + القائمة الموسّعة"
-            : "📦 القائمة الموسّعة (" + (data.reason || "ضغط مؤقت") + ")";
+          if (skipAi) {
+            const secLeft = Math.max(1, Math.ceil((cooldownUntil - now) / 1000));
+            badge.innerText = `🌐 أفكار Reddit + القائمة الموسّعة (يتجدد AI خلال ${secLeft}ث)`;
+          } else {
+            badge.innerText = data.source === "reddit+backup"
+              ? "🌐 أفكار Reddit + القائمة الموسّعة"
+              : "📦 القائمة الموسّعة (" + (data.reason || "تهدئة مؤقتة") + ")";
+          }
         }
       } catch (e) {
         segments = buildSegmentsFromPool(BACKUP_CLIENT_POOL);
@@ -846,10 +871,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
 def fetch_reddit_server():
     subreddits = ["TruthOrDare", "WouldYouRather", "AskReddit", "couplememes"]
     sub = random.choice(subreddits)
-    headers = {"User-Agent": "web:roulette-fun-app:v6.0 (by /u/roulette_dev)"}
+    headers = {"User-Agent": "web:roulette-fun-app:v7.0 (by /u/roulette_dev)"}
     try:
         url = f"https://www.reddit.com/r/{sub}/hot.json?limit=25"
-        res = requests.get(url, headers=headers, timeout=1.2)
+        res = requests.get(url, headers=headers, timeout=1.3)
         if res.status_code == 200:
             posts = res.json().get("data", {}).get("children", [])
             titles = [
@@ -869,7 +894,7 @@ def translate_single_title(title):
         tr = requests.get(
             "https://api.mymemory.translated.net/get",
             params={"q": title, "langpair": "en|ar"},
-            timeout=1.4
+            timeout=1.5
         )
         if tr.status_code == 200:
             ar_text = tr.json().get("responseData", {}).get("translatedText", "").strip()
@@ -883,10 +908,10 @@ def translate_reddit_parallel(reddit_ideas):
     if not reddit_ideas:
         return []
     translated = []
-    executor = ThreadPoolExecutor(max_workers=3)
-    futures = [executor.submit(translate_single_title, t) for t in reddit_ideas[:3]]
+    executor = ThreadPoolExecutor(max_workers=4)
+    futures = [executor.submit(translate_single_title, t) for t in reddit_ideas[:4]]
     try:
-        for f in as_completed(futures, timeout=1.6):
+        for f in as_completed(futures, timeout=1.8):
             res = f.result()
             if res:
                 translated.append(res)
@@ -901,31 +926,31 @@ def generate_ai_punishments(exclude_list, reddit_ideas):
     if not api_key:
         return [], "لا يوجد مفتاح GEMINI_API_KEY"
 
-    chosen_themes = random.sample(CREATIVE_CATEGORIES, 4)
+    chosen_themes = random.sample(CREATIVE_CATEGORIES, 3)
 
     reddit_section = ""
     if reddit_ideas:
         reddit_section = (
-            "استلهم 8 تحديات من هذه الأفكار الحقيقية المأخوذة من Reddit عبر تعريبها وتكييفها بأسلوب عربي ممتع للدردشة، "
-            "وابتكر الـ 22 الباقية من إبداعك:\n- "
-            + "\n- ".join(reddit_ideas)
+            "استلهم 6 تحديات من هذه الأفكار الحقيقية المأخوذة من Reddit عبر تعريبها بأسلوب عربي ممتع للدردشة، "
+            "وابتكر الـ 14 الباقية من إبداعك:\n- "
+            + "\n- ".join(reddit_ideas[:5])
             + "\n\n"
         )
 
     avoid_text = ""
     if exclude_list:
-        recent_avoid = exclude_list[-20:]
-        avoid_text = "ممنوع تكرار أو إعادة صياغة هذه التحديات السابقة:\n- " + "\n- ".join(recent_avoid)
+        recent_avoid = exclude_list[-15:]
+        avoid_text = "ممنوع تكرار هذه التحديات السابقة:\n- " + "\n- ".join(recent_avoid)
 
     prompt = (
         "أنت مصمم لعبة روليت تحديات وعقابات مسلية ومبتكرة بين شخصين يتحدثان عبر الدردشة. "
-        f"اكتب 30 تحدياً أو عقاباً جديداً ومختلفاً تماماً تركز على هذه الفئات:\n"
-        f"1) {chosen_themes[0]}\n2) {chosen_themes[1]}\n3) {chosen_themes[2]}\n4) {chosen_themes[3]}\n\n"
+        f"اكتب 20 تحدياً أو عقاباً جديداً ومختلفاً تماماً تركز على:\n"
+        f"1) {chosen_themes[0]}\n2) {chosen_themes[1]}\n3) {chosen_themes[2]}\n\n"
         f"{reddit_section}"
         "الشروط: كل تحدٍّ قصير (أقل من 15 كلمة)، قابل للتنفيذ فوراً عبر الدردشة أو الهاتف، "
         "غير مكرر ومليء بالمفاجأة والمرح، وباللغة العربية السلسة.\n"
         f"{avoid_text}\n"
-        "أعد النتيجة بصيغة JSON Array فقط هكذا: [\"تحدي 1\", \"تحدي 2\"]"
+        "أعد النتيجة بصيغة JSON Array فقط بدون أي نص إضافي هكذا: [\"تحدي 1\", \"تحدي 2\"]"
     )
 
     headers = {
@@ -934,23 +959,24 @@ def generate_ai_punishments(exclude_list, reddit_ideas):
     }
 
     targets = [
-        ("gemini-4-hydrogen", "LOW"),
-        ("gemini-3.5-flash-lite", "MINIMAL"),
-        ("gemini-3.8-flash", "LOW")
+        ("gemini-3.5-flash-lite", "MINIMAL", True),
+        ("gemini-3.1-flash-lite", "MINIMAL", True),
+        ("gemma-4-26b-a4b-it", None, False),
+        ("gemini-4-hydrogen", "LOW", True)
     ]
 
-    last_err = "ضغط مؤقت"
-    for model, lvl in targets:
+    last_err = "تهدئة مؤقتة"
+    for model, lvl, is_gemini in targets:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "thinkingConfig": {"thinkingLevel": lvl}
-            }
-        }
+        payload = {"contents": [{"parts": [{"text": prompt}]}]}
+        if is_gemini:
+            gen_cfg = {"responseMimeType": "application/json"}
+            if lvl:
+                gen_cfg["thinkingConfig"] = {"thinkingLevel": lvl}
+            payload["generationConfig"] = gen_cfg
+
         try:
-            res = requests.post(url, headers=headers, json=payload, timeout=2.4)
+            res = requests.post(url, headers=headers, json=payload, timeout=4.2)
             if res.status_code == 200:
                 raw_text = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
                 match = re.search(r"\[.*\]", raw_text, re.DOTALL)
@@ -983,12 +1009,16 @@ def index():
 def get_wheel_data():
     data = request.get_json(silent=True) or {}
     exclude_list = data.get("exclude", [])
+    skip_ai = bool(data.get("skip_ai", False))
     reddit_ideas = [str(x).strip() for x in data.get("reddit", []) if len(str(x).strip()) > 10][:6]
 
     if not reddit_ideas:
         reddit_ideas = fetch_reddit_server()
 
-    pool, reason = generate_ai_punishments(exclude_list, reddit_ideas)
+    if skip_ai:
+        pool, reason = [], "تهدئة 35ث"
+    else:
+        pool, reason = generate_ai_punishments(exclude_list, reddit_ideas)
 
     if len(pool) >= 10:
         source = "ai+reddit" if reddit_ideas else "ai"

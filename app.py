@@ -50,7 +50,17 @@ FALLBACK_POOL = [
     "ما الشيء الذي تندم أنك لم تقله في وقته لشخص ما؟",
     "أرسل رسالة صوتية تقلد فيها صوت شخصية كرتونية مشهورة",
     "اختر فيلماً أو مسلسلاً يصف حياة الطرف الآخر من وجهة نظرك",
-    "اكتب وعداً صغيراً ستنفذه للطرف الآخر خلال هذا الأسبوع"
+    "اكتب وعداً صغيراً ستنفذه للطرف الآخر خلال هذا الأسبوع",
+    "أرسل رسالة صوتية تشرح فيها كيف تعرفت على الطرف الآخر وكأنك تروي فيلماً",
+    "ضع إيموجي يختاره الطرف الآخر بجانب اسمك لمدة 3 ساعات",
+    "ما أغرب حلم رأيته مؤخراً وما زلت تتذكر تفاصيله؟",
+    "أرسل صورة لكوب قهوتك أو شايك أو مشروبك الحالي",
+    "اكتب جملة مشفّرة يفهمها الطرف الآخر فقط بدون شرح للبقية",
+    "قيّم مزاجك اليوم من 10 مع ذكر السبب الحقيقي في سطر واحد",
+    "أرسل رسالة صوتية وأنت تتثاءب وتدّعي أنك استيقظت للتو",
+    "ما أكثر عادة غريبة لاحظتها في الطرف الآخر وتضحكك؟",
+    "اكتب 3 أمنيات تتمنى تحقيقها قبل نهاية العام الحالي",
+    "اختر تحدياً بسيطاً من عندك وأرسله للطرف الآخر لينفذه بدلاً عنك"
 ]
 
 CREATIVE_CATEGORIES = [
@@ -61,34 +71,53 @@ CREATIVE_CATEGORIES = [
     "كشف أسرار الهاتف البسيطة مثل آخر صورة أو آخر بحث أو أكثر تطبيق استخداماً",
     "تحديات كتابة إبداعية طريفة أو مدح مبالغ فيه أو تأليف قصة قصيرة",
     "قيود تواصل مؤقتة مثل الكتابة بالإيموجي فقط أو بدون حرف معين",
-    "تنازلات ودلال وطلبات طريفة يختارها الطرف الآخر"
+    "تنازلات ودلال وطلبات طريفة يختارها الطرف الآخر",
+    "مواقف تخيلية طريفة وسيناريوهات ماذا لو بين شخصين",
+    "تحديات ذكاء وملاحظة سريعة حول تفاصيل المحادثات السابقة"
 ]
 
 HTML_PAGE = r"""<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>روليت العقابات العشوائية</title>
   <style>
-    * { box-sizing: border-box; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
-      font-family: Tahoma, Arial, sans-serif;
+      font-family: 'Segoe UI', Tahoma, 'Noto Sans Arabic', -apple-system, BlinkMacSystemFont, sans-serif;
       background: radial-gradient(circle at top, #1e293b, #0f172a);
       color: #f8fafc;
       margin: 0;
-      padding: 20px 15px;
+      padding: 18px 14px 36px;
       display: flex;
       flex-direction: column;
       align-items: center;
       min-height: 100vh;
+    }
+    .top-bar {
+      width: 100%;
+      max-width: 420px;
+      display: flex;
+      justify-content: flex-end;
+      margin-bottom: 4px;
+    }
+    .sound-btn {
+      background: rgba(51, 65, 85, 0.7);
+      border: 1px solid #475569;
+      color: #e2e8f0;
+      padding: 6px 12px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: bold;
+      cursor: pointer;
     }
     h1 { color: #38bdf8; margin: 0 0 6px; font-size: 25px; }
     p.sub { color: #94a3b8; margin: 0 0 8px; font-size: 14px; }
     .source-pill {
       display: inline-block;
       font-size: 12px;
-      padding: 4px 12px;
+      padding: 5px 13px;
       border-radius: 14px;
       margin-bottom: 14px;
       background: rgba(56, 189, 248, 0.12);
@@ -102,11 +131,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     .wheel-box {
       position: relative;
-      width: 85vw;
-      height: 85vw;
+      width: 84vw;
+      height: 84vw;
       max-width: 330px;
       max-height: 330px;
-      margin: 4px auto 22px;
+      margin: 6px auto 22px;
     }
     .pointer {
       position: absolute;
@@ -126,9 +155,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
       border-radius: 50%;
       border: 4px solid #334155;
       box-shadow: 0 0 30px rgba(56, 189, 248, 0.25);
+      display: block;
     }
     .controls { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
-    button {
+    button.main-btn {
       background: #0284c7;
       color: white;
       border: none;
@@ -139,9 +169,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
       cursor: pointer;
       transition: transform 0.15s, background 0.2s;
     }
-    button:hover { background: #0369a1; }
-    button:active { transform: scale(0.97); }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.main-btn:hover { background: #0369a1; }
+    button.main-btn:active { transform: scale(0.97); }
+    button.main-btn:disabled { opacity: 0.5; cursor: not-allowed; }
     button.secondary { background: #334155; }
     button.secondary:hover { background: #475569; }
     button.copy-btn { background: #10b981; margin-top: 10px; width: 100%; }
@@ -169,6 +199,18 @@ HTML_PAGE = r"""<!DOCTYPE html>
       font-weight: bold;
       font-size: 15px;
       margin-bottom: 12px;
+    }
+    .manual-copy-box {
+      width: 100%;
+      margin-top: 10px;
+      padding: 9px;
+      border-radius: 8px;
+      border: 1px solid #475569;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 13px;
+      text-align: center;
+      display: none;
     }
     .cards-grid {
       display: flex;
@@ -226,6 +268,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
   <div id="toast" class="toast"></div>
 
+  <div class="top-bar">
+    <button id="soundToggleBtn" class="sound-btn" onclick="toggleSound()">🔊 الصوت مفعل</button>
+  </div>
+
   <div id="wheelView" style="text-align:center; width:100%; max-width:420px;">
     <h1>🎡 روليت العقابات</h1>
     <p class="sub">أدِر العجلة لتحصل على عقاب عشوائي للطرف الآخر</p>
@@ -233,19 +279,20 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     <div class="wheel-box">
       <div class="pointer"></div>
-      <canvas id="wheelCanvas" width="400" height="400"></canvas>
+      <canvas id="wheelCanvas"></canvas>
     </div>
 
     <div class="controls">
-      <button id="spinBtn" onclick="spinWheel()">أدِر العجلة 🎯</button>
-      <button id="reloadBtn" class="secondary" onclick="loadWheel()">تغيير العقابات 🔄</button>
+      <button id="spinBtn" class="main-btn" onclick="spinWheel()">أدِر العجلة 🎯</button>
+      <button id="reloadBtn" class="main-btn secondary" onclick="loadWheel()">تغيير العقابات 🔄</button>
     </div>
 
     <div id="resultCard" class="result-card">
       <div id="directTimerBadge" class="timer-badge" style="display:none;">⏱️ وقت التنفيذ: 60 ثانية</div>
       <h3 id="resultTitle" style="margin:0 0 8px; color:#f43f5e;"></h3>
       <p id="resultText" style="font-size:17px; line-height:1.6; margin:0 0 12px;"></p>
-      <button id="copyBtn" class="copy-btn" onclick="copyAction()">نسخ العقاب 📋</button>
+      <button id="copyBtn" class="main-btn copy-btn" onclick="copyAction()">نسخ العقاب 📋</button>
+      <input id="manualCopyWheel" class="manual-copy-box" type="text" readonly onclick="this.select()" />
     </div>
   </div>
 
@@ -261,12 +308,32 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     <div id="pickResultBox" class="result-card" style="display:none; margin: 20px auto 0;">
       <p id="chosenPunishmentText" style="font-size:16px; line-height:1.6; margin-top:0;"></p>
-      <button class="copy-btn" onclick="copyChosen()">نسخ العقاب 📋</button>
-      <button class="secondary" style="margin-top:10px; width:100%;" onclick="window.location.href='/'">الانتقال للعجلة لأعاقبه بدوري 🎡</button>
+      <button class="main-btn copy-btn" onclick="copyChosen()">نسخ العقاب 📋</button>
+      <input id="manualCopyPick" class="manual-copy-box" type="text" readonly onclick="this.select()" />
+      <button class="main-btn secondary" style="margin-top:10px; width:100%;" onclick="window.location.href='/'">الانتقال للعجلة لأعاقبه بدوري 🎡</button>
     </div>
   </div>
 
+  <div id="errorView" class="result-card" style="display:none; margin-top:40px;">
+    <h3 style="color:#f43f5e; margin-top:0;">⚠️ رابط البطاقة غير مكتمل</h3>
+    <p style="color:#cbd5e1; font-size:15px; line-height:1.6;">يبدو أن الرابط انقطع أثناء النسخ في الدردشة. اطلب من الطرف الآخر إعادة إرساله أو افتح العجلة الرئيسية.</p>
+    <button class="main-btn" style="width:100%;" onclick="window.location.href='/'">فتح عجلة الروليت 🎡</button>
+  </div>
+
   <script>
+    const BACKUP_CLIENT_POOL = [
+      "أرسل رسالة صوتية مدتها 10 ثوانٍ تغني فيها مقطعاً من أغنية عشوائية",
+      "غيّر صورة حسابك الشخصية إلى صورة مضحكة يختارها الطرف الآخر لمدة ساعة",
+      "اكتب اعترافاً صريحاً عن أول انطباع أخذته عن الطرف الآخر",
+      "أرسل آخر صورة التقطتها في ألبوم الكاميرا بدون أي تعديل",
+      "تحدث في الدردشة لمدة 5 دقائق باستخدام الإيموجي فقط بدون أي كلمة",
+      "اكتب جملة مدح مبالغ فيها للطرف الآخر وكأنك تكتب قصيدة",
+      "أجب بصراحة تامة: ما أكثر تصرف يزعجك ولا تبوح به عادةً؟",
+      "أرسل رسالة صوتية وأنت تضحك ضحكة شريرة لمدة 5 ثوانٍ",
+      "اكتب اسم الطرف الآخر في حالتك (Status) مع رمز تاج 👑 لمدة ساعتين",
+      "اختر أغنية تهديها للطرف الآخر الآن واشرح سبب اختيارك"
+    ];
+
     const colors = ["#e11d48", "#7c3aed", "#0284c7", "#059669", "#d97706", "#db2777", "#4f46e5", "#0d9488"];
     let segments = [];
     let currentAngle = 0;
@@ -276,10 +343,33 @@ HTML_PAGE = r"""<!DOCTYPE html>
     let pickPayload = null;
     let countdownInterval = null;
     let audioCtx = null;
+    let soundEnabled = true;
+    const memoryStore = {};
+
+    function safeGet(key, fallback) {
+      try {
+        const val = localStorage.getItem(key);
+        return val !== null ? val : (memoryStore[key] || fallback);
+      } catch (e) {
+        return memoryStore[key] || fallback;
+      }
+    }
+
+    function safeSet(key, val) {
+      memoryStore[key] = val;
+      try {
+        localStorage.setItem(key, val);
+      } catch (e) {}
+    }
+
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      document.getElementById("soundToggleBtn").innerText = soundEnabled ? "🔊 الصوت مفعل" : "🔇 مكتوم";
+    }
 
     function getHistory() {
       try {
-        return JSON.parse(localStorage.getItem("roulette_seen_v4") || "[]");
+        return JSON.parse(safeGet("roulette_seen_v5", "[]"));
       } catch (e) {
         return [];
       }
@@ -294,26 +384,30 @@ HTML_PAGE = r"""<!DOCTYPE html>
           if (s.opt2) hist.push(s.opt2);
         });
         hist = Array.from(new Set(hist)).slice(-60);
-        localStorage.setItem("roulette_seen_v4", JSON.stringify(hist));
+        safeSet("roulette_seen_v5", JSON.stringify(hist));
       } catch (e) {}
     }
 
     function getAiBuffer() {
       try {
-        return JSON.parse(localStorage.getItem("roulette_ai_buffer_v4") || "[]");
+        return JSON.parse(safeGet("roulette_ai_buffer_v5", "[]"));
       } catch (e) {
         return [];
       }
     }
 
     function setAiBuffer(list) {
-      try {
-        localStorage.setItem("roulette_ai_buffer_v4", JSON.stringify(list));
-      } catch (e) {}
+      safeSet("roulette_ai_buffer_v5", JSON.stringify(list));
     }
 
     function buildSegmentsFromPool(pool) {
-      const shuffled = [...pool].sort(() => Math.random() - 0.5);
+      const cleanPool = Array.from(new Set((pool || []).filter(x => typeof x === "string" && x.trim().length > 4)));
+      const backupShuffled = [...BACKUP_CLIENT_POOL].sort(() => Math.random() - 0.5);
+      for (const item of backupShuffled) {
+        if (cleanPool.length >= 10) break;
+        if (!cleanPool.includes(item)) cleanPool.push(item);
+      }
+      const shuffled = cleanPool.slice(0, 10).sort(() => Math.random() - 0.5);
       const built = [];
       for (let i = 0; i < 6; i++) {
         built.push({ type: "direct", label: `عقاب #${i + 1}`, text: shuffled[i] });
@@ -324,6 +418,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
 
     function initAudio() {
+      if (!soundEnabled) return;
       if (!audioCtx) {
         const AudioContext = window.AudioContext || window.webkitAudioContext;
         if (AudioContext) audioCtx = new AudioContext();
@@ -334,6 +429,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
 
     function playTick() {
+      if (!soundEnabled) return;
       try {
         initAudio();
         if (!audioCtx) return;
@@ -352,6 +448,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
 
     function playWinSound() {
+      if (!soundEnabled) return;
       try {
         initAudio();
         if (!audioCtx) return;
@@ -378,15 +475,53 @@ HTML_PAGE = r"""<!DOCTYPE html>
       setTimeout(() => { t.style.display = "none"; }, 2500);
     }
 
+    async function copyTextSafe(text, toastMsg, fallbackInputId) {
+      if (!text) return;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          showToast(toastMsg);
+          return;
+        }
+      } catch (e) {}
+
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        if (ok) {
+          showToast(toastMsg);
+          return;
+        }
+      } catch (e) {}
+
+      const box = document.getElementById(fallbackInputId);
+      if (box) {
+        box.value = text;
+        box.style.display = "block";
+        box.focus();
+        box.select();
+        showToast("اضغط مطولاً على المربع بالأسفل للنسخ");
+      }
+    }
+
     function encodeData(obj) {
       const bytes = new TextEncoder().encode(JSON.stringify(obj));
       let bin = "";
       bytes.forEach(b => bin += String.fromCharCode(b));
-      return btoa(bin);
+      return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     }
 
     function decodeData(str) {
-      const bin = atob(str);
+      let b64 = (str || "").trim().replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4 !== 0) b64 += "=";
+      const bin = atob(b64);
       const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
       return JSON.parse(new TextDecoder().decode(bytes));
     }
@@ -395,7 +530,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const subs = ["TruthOrDare", "WouldYouRather", "AskReddit", "couplememes"];
       const sub = subs[Math.floor(Math.random() * subs.length)];
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 1400);
+      const timer = setTimeout(() => ctrl.abort(), 1200);
       try {
         const res = await fetch(`https://www.reddit.com/r/${sub}/hot.json?limit=25`, { signal: ctrl.signal });
         clearTimeout(timer);
@@ -419,17 +554,19 @@ HTML_PAGE = r"""<!DOCTYPE html>
     if (params.has("pick")) {
       try {
         pickPayload = decodeData(params.get("pick"));
+        if (!pickPayload || !pickPayload.opt1 || !pickPayload.opt2) throw new Error("Invalid payload");
         document.getElementById("wheelView").style.display = "none";
         document.getElementById("pickView").style.display = "block";
-        const savedChoice = localStorage.getItem("picked_" + pickPayload.id);
+        const savedChoice = safeGet("picked_" + pickPayload.id, null);
         if (savedChoice) {
           document.getElementById("pickTimerBadge").style.display = "none";
-          revealCardUI(parseInt(savedChoice), false);
+          revealCardUI(parseInt(savedChoice, 10), false);
         } else {
           startPickCountdown();
         }
       } catch (e) {
-        alert("رابط الاختيار غير صالح!");
+        document.getElementById("wheelView").style.display = "none";
+        document.getElementById("errorView").style.display = "block";
       }
     } else {
       loadWheel();
@@ -470,6 +607,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       if (isSpinning) return;
       clearInterval(countdownInterval);
       document.getElementById("resultCard").style.display = "none";
+      document.getElementById("manualCopyWheel").style.display = "none";
       const reloadBtn = document.getElementById("reloadBtn");
       const badge = document.getElementById("sourceBadge");
 
@@ -516,7 +654,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
             ? `✨ ذكاء اصطناعي + Reddit (حُفظ ${extraItems.length} إضافية)`
             : `✨ ذكاء اصطناعي (حُفظ ${extraItems.length} إضافية)`;
         } else {
-          segments = data.segments;
+          segments = buildSegmentsFromPool(data.pool || []);
           saveToHistory(segments);
           drawWheel();
           badge.className = "source-pill warn";
@@ -525,8 +663,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
             : "📦 القائمة الموسّعة (" + (data.reason || "ضغط مؤقت") + ")";
         }
       } catch (e) {
+        segments = buildSegmentsFromPool(BACKUP_CLIENT_POOL);
+        drawWheel();
         badge.className = "source-pill warn";
-        badge.innerText = "⚠️ تعذر الاتصال بالسيرفر، اضغط تحديث";
+        badge.innerText = "📦 وضع عدم الاتصال (القائمة المحلية)";
       } finally {
         reloadBtn.disabled = false;
         reloadBtn.innerText = "تغيير العقابات 🔄";
@@ -535,9 +675,21 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     function drawWheel() {
       const canvas = document.getElementById("wheelCanvas");
+      if (!canvas) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      if (canvas.width !== 400 * dpr) {
+        canvas.width = 400 * dpr;
+        canvas.height = 400 * dpr;
+      }
       const ctx = canvas.getContext("2d");
+      ctx.save();
+      ctx.scale(dpr, dpr);
+
       const num = segments.length;
-      if (num === 0) return;
+      if (num === 0) {
+        ctx.restore();
+        return;
+      }
       const arc = (2 * Math.PI) / num;
       ctx.clearRect(0, 0, 400, 400);
 
@@ -557,7 +709,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         ctx.rotate(angle + arc / 2);
         ctx.textAlign = "right";
         ctx.fillStyle = "#fff";
-        ctx.font = "bold 17px Tahoma";
+        ctx.font = "bold 17px Tahoma, sans-serif";
         ctx.fillText(segments[i].label, 175, 6);
         ctx.restore();
       }
@@ -569,6 +721,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       ctx.lineWidth = 3;
       ctx.strokeStyle = "#38bdf8";
       ctx.stroke();
+      ctx.restore();
     }
 
     function getCurrentSegmentIndex() {
@@ -584,6 +737,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       isSpinning = true;
       clearInterval(countdownInterval);
       document.getElementById("resultCard").style.display = "none";
+      document.getElementById("manualCopyWheel").style.display = "none";
       document.getElementById("spinBtn").disabled = true;
 
       const startAngle = currentAngle;
@@ -635,9 +789,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
         startDirectCountdown();
       } else {
         timerBadge.style.display = "none";
-        const id = Date.now().toString(36);
+        const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
         const code = encodeData({ id, opt1: item.opt1, opt2: item.opt2 });
-        const link = `${window.location.origin}/?pick=${encodeURIComponent(code)}`;
+        const link = `${window.location.origin}/?pick=${code}`;
         title.innerText = "🎴 وقعت في ورطة مزدوجة!";
         text.innerText = "أرسل الرابط السري للطرف الآخر ليختار بنفسه بين بطاقتين مغلقتين:";
         textToCopy = link;
@@ -646,18 +800,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
 
     function copyAction() {
-      if (!textToCopy) return;
-      navigator.clipboard.writeText(textToCopy);
-      showToast("✅ تم النسخ!");
+      copyTextSafe(textToCopy, "✅ تم النسخ!", "manualCopyWheel");
     }
 
     function chooseCard(num) {
       if (!pickPayload) return;
       const key = "picked_" + pickPayload.id;
-      if (localStorage.getItem(key)) return;
+      if (safeGet(key, null)) return;
       clearInterval(countdownInterval);
       document.getElementById("pickTimerBadge").style.display = "none";
-      localStorage.setItem(key, num);
+      safeSet(key, String(num));
       revealCardUI(num, true);
     }
 
@@ -685,9 +837,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
 
     function copyChosen() {
-      if (!chosenPunishmentRaw) return;
-      navigator.clipboard.writeText(chosenPunishmentRaw);
-      showToast("✅ تم نسخ العقاب!");
+      copyTextSafe(chosenPunishmentRaw, "✅ تم نسخ العقاب!", "manualCopyPick");
     }
   </script>
 </body>
@@ -696,10 +846,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
 def fetch_reddit_server():
     subreddits = ["TruthOrDare", "WouldYouRather", "AskReddit", "couplememes"]
     sub = random.choice(subreddits)
-    headers = {"User-Agent": "web:roulette-fun-app:v5.0 (by /u/roulette_dev)"}
+    headers = {"User-Agent": "web:roulette-fun-app:v6.0 (by /u/roulette_dev)"}
     try:
         url = f"https://www.reddit.com/r/{sub}/hot.json?limit=25"
-        res = requests.get(url, headers=headers, timeout=1.3)
+        res = requests.get(url, headers=headers, timeout=1.2)
         if res.status_code == 200:
             posts = res.json().get("data", {}).get("children", [])
             titles = [
@@ -719,7 +869,7 @@ def translate_single_title(title):
         tr = requests.get(
             "https://api.mymemory.translated.net/get",
             params={"q": title, "langpair": "en|ar"},
-            timeout=1.5
+            timeout=1.4
         )
         if tr.status_code == 200:
             ar_text = tr.json().get("responseData", {}).get("translatedText", "").strip()
@@ -736,7 +886,7 @@ def translate_reddit_parallel(reddit_ideas):
     executor = ThreadPoolExecutor(max_workers=3)
     futures = [executor.submit(translate_single_title, t) for t in reddit_ideas[:3]]
     try:
-        for f in as_completed(futures, timeout=1.8):
+        for f in as_completed(futures, timeout=1.6):
             res = f.result()
             if res:
                 translated.append(res)
@@ -757,7 +907,7 @@ def generate_ai_punishments(exclude_list, reddit_ideas):
     if reddit_ideas:
         reddit_section = (
             "استلهم 8 تحديات من هذه الأفكار الحقيقية المأخوذة من Reddit عبر تعريبها وتكييفها بأسلوب عربي ممتع للدردشة، "
-            "وابتكر الـ 20 الباقية من إبداعك:\n- "
+            "وابتكر الـ 22 الباقية من إبداعك:\n- "
             + "\n- ".join(reddit_ideas)
             + "\n\n"
         )
@@ -769,7 +919,7 @@ def generate_ai_punishments(exclude_list, reddit_ideas):
 
     prompt = (
         "أنت مصمم لعبة روليت تحديات وعقابات مسلية ومبتكرة بين شخصين يتحدثان عبر الدردشة. "
-        f"اكتب 28 تحدياً أو عقاباً جديداً ومختلفاً تماماً تركز على هذه الفئات:\n"
+        f"اكتب 30 تحدياً أو عقاباً جديداً ومختلفاً تماماً تركز على هذه الفئات:\n"
         f"1) {chosen_themes[0]}\n2) {chosen_themes[1]}\n3) {chosen_themes[2]}\n4) {chosen_themes[3]}\n\n"
         f"{reddit_section}"
         "الشروط: كل تحدٍّ قصير (أقل من 15 كلمة)، قابل للتنفيذ فوراً عبر الدردشة أو الهاتف، "
@@ -800,7 +950,7 @@ def generate_ai_punishments(exclude_list, reddit_ideas):
             }
         }
         try:
-            res = requests.post(url, headers=headers, json=payload, timeout=4.2)
+            res = requests.post(url, headers=headers, json=payload, timeout=2.4)
             if res.status_code == 200:
                 raw_text = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
                 match = re.search(r"\[.*\]", raw_text, re.DOTALL)
@@ -811,10 +961,15 @@ def generate_ai_punishments(exclude_list, reddit_ideas):
                         cleaned = list(dict.fromkeys(cleaned))
                         if len(cleaned) >= 10:
                             return cleaned, ""
+            elif res.status_code == 429:
+                last_err = "تجاوز الحد المؤقت (429)"
+            elif res.status_code in (400, 403):
+                last_err = f"خطأ في المفتاح ({res.status_code})"
+                break
             else:
-                last_err = f"HTTP {res.status_code}"
+                last_err = f"ضغط مؤقت ({res.status_code})"
         except requests.exceptions.Timeout:
-            last_err = "مهلة الاستجابة"
+            last_err = "تأخر الاستجابة"
         except Exception as e:
             last_err = type(e).__name__
 
@@ -849,31 +1004,7 @@ def get_wheel_data():
         pool.extend(unused_fallback)
 
     random.shuffle(pool)
-
-    segments = []
-    for i in range(6):
-        segments.append({
-            "type": "direct",
-            "label": f"عقاب #{i+1}",
-            "text": pool[i]
-        })
-
-    segments.append({
-        "type": "choice",
-        "label": "اختر بين 2 🎴",
-        "opt1": pool[6],
-        "opt2": pool[7]
-    })
-    segments.append({
-        "type": "choice",
-        "label": "ورطة مزدوجة 🎴",
-        "opt1": pool[8],
-        "opt2": pool[9]
-    })
-
-    random.shuffle(segments)
     response = jsonify({
-        "segments": segments,
         "pool": pool,
         "source": source,
         "reason": reason
